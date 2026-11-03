@@ -9,7 +9,7 @@ using UnityEngine;
 
 namespace HsPuzzleBridge
 {
-    [BepInPlugin("com.testhsserver.puzzlebridge", "HS Replay Watcher", "0.30.0")]
+    [BepInPlugin("com.tantrumua.replaywatcher", "HS Replay Watcher", "0.30.0")]
     public class Plugin : BaseUnityPlugin
     {
         internal static Plugin Instance;
@@ -30,6 +30,7 @@ namespace HsPuzzleBridge
         {
             Instance = this;
             Log = Logger;
+            TakeOverOldConfig();
             RecorderEnabled = Config.Bind("Recorder", "Enabled", true,
                 "Write every game-server packet (both directions) to a JSONL file per game connection.");
             RecordingsDir = Config.Bind("Recorder", "Directory", "",
@@ -89,8 +90,23 @@ namespace HsPuzzleBridge
             FrameProbe = Config.Bind("Debug", "FrameProbe", false,
                 "Log every frame over 40 ms during a replay or on the Replays page, with the time each part of the plugin took (dev tool).");
 
-            new Harmony("com.testhsserver.puzzlebridge").PatchAll();
+            new Harmony(Info.Metadata.GUID).PatchAll();
             Log.LogInfo($"HS Replay Watcher loaded (recorder {(RecorderEnabled.Value ? "on" : "off")}, dir {Recordings})");
+        }
+
+        /// <summary>Until 0.30.0 the plugin's GUID was com.testhsserver.puzzlebridge, which named the config file: the first
+        /// run under this GUID takes that file over, so the player's settings carry on.</summary>
+        private void TakeOverOldConfig()
+        {
+            string old = Path.Combine(Paths.ConfigPath, "com.testhsserver.puzzlebridge.cfg");
+            if (!File.Exists(old) || File.Exists(Config.ConfigFilePath)) return;
+            try
+            {
+                File.Move(old, Config.ConfigFilePath);
+                Config.Reload();
+                Log.LogInfo("Took the settings over from " + Path.GetFileName(old));
+            }
+            catch (Exception e) { Log.LogWarning("Can't take the old settings over: " + e.Message); }
         }
 
         /// <summary>What the installer adds beside BepInEx: the replay server and its Python.</summary>

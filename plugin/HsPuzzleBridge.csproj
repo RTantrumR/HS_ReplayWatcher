@@ -2,7 +2,7 @@
 
   <PropertyGroup>
     <TargetFramework>net48</TargetFramework>
-    <AssemblyName>com.testhsserver.puzzlebridge</AssemblyName>
+    <AssemblyName>com.tantrumua.replaywatcher</AssemblyName>
     <Product>HS Replay Watcher</Product>
     <Version>0.30.0</Version>
     <LangVersion>latest</LangVersion>

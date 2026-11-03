@@ -39,7 +39,7 @@ New-Item -ItemType Directory -Force (Join-Path $bep "BepInEx\config") | Out-Null
 Copy-Item (Join-Path $HsDir "BepInEx\config\BepInEx.cfg") (Join-Path $bep "BepInEx\config")
 Get-ChildItem -Recurse $bep -Filter *.xml | Remove-Item
 
-Copy-Item (Join-Path $HsDir "BepInEx\plugins\com.testhsserver.puzzlebridge.dll") $plug
+Copy-Item (Join-Path $HsDir "BepInEx\plugins\com.tantrumua.replaywatcher.dll") $plug
 
 # Embeddable CPython: its ._pth replaces sys.path, so the server folder is added there (for -m hsserver.catalog).
 New-Item -ItemType Directory -Force $cache | Out-Null

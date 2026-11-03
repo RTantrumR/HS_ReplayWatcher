@@ -52,11 +52,16 @@ FinishedLabel=HS Replay Watcher is installed. Start Hearthstone from Battle.net 
 
 [Files]
 Source: "stage\bepinex\*"; DestDir: "{app}"; Flags: {#BepInExFlags} recursesubdirs createallsubdirs
-Source: "stage\plugin\com.testhsserver.puzzlebridge.dll"; DestDir: "{app}\BepInEx\plugins"; Flags: ignoreversion
+Source: "stage\plugin\com.tantrumua.replaywatcher.dll"; DestDir: "{app}\BepInEx\plugins"; Flags: ignoreversion
 Source: "stage\watcher\*"; DestDir: "{app}\BepInEx\HSReplayWatcher"; Excludes: "__pycache__"; Flags: ignoreversion recursesubdirs createallsubdirs
 Source: "licenses\*"; DestDir: "{app}\BepInEx\HSReplayWatcher\licenses"; Flags: ignoreversion
 Source: "..\LICENSE"; DestDir: "{app}\BepInEx\HSReplayWatcher\licenses"; DestName: "LICENSE.txt"; Flags: ignoreversion
 Source: "..\NOTICE"; DestDir: "{app}\BepInEx\HSReplayWatcher\licenses"; DestName: "NOTICE.txt"; Flags: ignoreversion
+
+[InstallDelete]
+; The plugin's name until 0.30.0: left in place, both copies would load.
+Type: files; Name: "{app}\BepInEx\plugins\com.testhsserver.puzzlebridge.dll"
+Type: files; Name: "{app}\BepInEx\plugins\com.testhsserver.puzzlebridge.pdb"
 
 [Dirs]
 Name: "{localappdata}\HS Replay Watcher\Recordings"; Flags: uninsneveruninstall
