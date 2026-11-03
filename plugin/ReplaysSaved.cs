@@ -458,21 +458,36 @@ namespace HsPuzzleBridge
         /// <summary>Ask for the folder of saved and imported games; then (if the folder is taken) go on.</summary>
         private static void PickSavedDir(Action then) =>
             FolderPicker.Pick(Strings.T("folder.pick.description"), Strings.T("folder.pick.message"),
-                              path => { if (UseSavedDir(path)) then(); });
+                              path => { if (UseSavedDir(path)) then(); },
+                              ReplayLibrary.HasSavedDir ? ReplayLibrary.SavedRoot : null);
+
+        /// <summary>From the settings popup: a new folder; the games move there, and the server, started with the old
+        /// folders, goes (the next Watch starts it again).</summary>
+        internal static void ChangeSavedDir() => PickSavedDir(() =>
+        {
+            ReplayTimeline.StopPreview("the replays folder changed");
+            ReplayServerProcess.Stop("the replays folder changed");
+            ReplayServerProcess.ScanCatalog();
+        });
 
         /// <summary>A picked folder becomes the saved folder unless it is inside the Hearthstone folder (updates and
-        /// repairs can wipe that) or is the recent games' folder.</summary>
+        /// repairs can wipe that), is the recent games' folder, or can't be written to. The games of a folder chosen
+        /// before move into it.</summary>
         private static bool UseSavedDir(string path)
         {
             if (string.IsNullOrEmpty(path)) return false;
-            string full = Path.GetFullPath(path).TrimEnd(Path.DirectorySeparatorChar, Path.AltDirectorySeparatorChar);
+            string full = Path.GetFullPath(path);
+            // A drive's root keeps its backslash: "E:" alone means the current folder on that drive.
+            if (full != Path.GetPathRoot(full)) full = full.TrimEnd(Path.DirectorySeparatorChar, Path.AltDirectorySeparatorChar);
             string key = Norm(full), hs = Norm(Path.Combine(Application.dataPath, ".."));
+            string old = Plugin.SavedDir.Value;
+            if (old.Length > 0 && key == Norm(old)) return false;
             if (key == hs || key.StartsWith(hs + Path.DirectorySeparatorChar))
             {
                 Alert(Strings.T("folder.another.title"), Strings.T("folder.another.insideHs"));
                 return false;
             }
-            if (key == Norm(Plugin.Recordings))
+            if (key == Norm(Plugin.Recordings) || key == Norm(Plugin.DefaultRecordings))
             {
                 Alert(Strings.T("folder.another.title"), Strings.T("folder.another.recent"));
                 return false;
@@ -482,10 +497,35 @@ namespace HsPuzzleBridge
                 Alert(Strings.T("folder.another.title"), Strings.T("folder.another.logs"));
                 return false;
             }
+            if (!CanWrite(Path.Combine(full, "Saved")))
+            {
+                Alert(Strings.T("folder.another.title"), Strings.T("folder.another.cantWrite"));
+                return false;
+            }
+            ReplayServerProcess.WaitForScan(5000);
             Plugin.SavedDir.Value = full;
             Plugin.Log.LogInfo("Replays: saved and imported games go to " + full);
+            int stuck = ReplayLibrary.MoveLibrary(old);
             ReplayLibrary.SplitSavedDir();
+            if (stuck > 0) Alert(Strings.T("folder.stuck.title"), Strings.F("folder.stuck.body", Fit.FilePath(old)));
             return true;
+        }
+
+        private static bool CanWrite(string folder)
+        {
+            try
+            {
+                Directory.CreateDirectory(folder);
+                string probe = Path.Combine(folder, ".write-test");
+                File.WriteAllText(probe, "");
+                File.Delete(probe);
+                return true;
+            }
+            catch (Exception e)
+            {
+                Plugin.Log.LogWarning($"Replays: can't write to {folder}: {e.Message}");
+                return false;
+            }
         }
 
         /// <summary>For comparing paths (Windows ignores case).</summary>

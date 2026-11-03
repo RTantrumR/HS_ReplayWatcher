@@ -55,7 +55,7 @@ namespace HsPuzzleBridge
             SavedDir = Config.Bind("Library", "SavedDir", "",
                 "Folder for the replays (its Recent, Saved and Imported folders), outside the Hearthstone folder " +
                 "so updates and reinstalls never touch it. Empty: asked for (a folder window) the first time a game is " +
-                "saved or imported.");
+                "saved or imported. The Replays page's settings change it and move the games.");
             NoAskRemove = Config.Bind("Library", "NoAskRemove", false,
                 "Remove saved or imported replays without asking (the Replays page's settings).");
             NoAskDelete = Config.Bind("Library", "NoAskDelete", false,

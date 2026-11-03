@@ -44,6 +44,7 @@
   "options.tip.title": "Beim Löschen nicht nachfragen",
   "options.tip.body": "Entfernt Ihr den Stern eines gespeicherten Replays, das nicht mehr zu Euren letzten Replays gehört, während diese voll sind, wird es endgültig gelöscht. Mit dieser Option geschieht das ohne Nachfrage. Erfordert das Kästchen darüber.",
   "options.openFolder": "Ordner öffnen",
+  "options.changeFolder": "Ordner ändern",
   "options.done": "@GLOBAL_DONE",
   "options.keepFewer.title": "Weniger Replays behalten?",
   "options.keepFewer.body": "|4(Das älteste Replay wird gelöscht.,Die {0} ältesten Replays werden gelöscht.)",
@@ -74,6 +75,9 @@
   "folder.another.insideHs": "Dieser Ordner liegt im Hearthstone-Ordner, der bei Spielupdates und Reparaturen geleert werden kann. Bitte wählt einen Ordner außerhalb davon.",
   "folder.another.recent": "Dort werden die letzten Replays aufbewahrt. Bitte wählt einen anderen Ordner.",
   "folder.another.logs": "Dort warten umgewandelte Power.log-Spiele auf den Import. Bitte wählt einen anderen Ordner.",
+  "folder.another.cantWrite": "In diesem Ordner können keine Replays gespeichert werden. Bitte wählt einen anderen Ordner.",
+  "folder.stuck.title": "Replays nicht verschoben",
+  "folder.stuck.body": "Einige Replays konnten nicht verschoben werden und liegen weiterhin in {0}.",
 
   "import.dialog.title": "Hearthstone-Replays importieren",
   "import.dialog.filter": "Replays und Power.log-Dateien|*.jsonl.gz;*.jsonl;*.gz;*.log|Alle Dateien|*.*",

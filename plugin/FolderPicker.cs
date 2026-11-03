@@ -22,16 +22,17 @@ namespace HsPuzzleBridge
 
         public static bool Open => _process != null;
 
-        /// <summary>Ask for a folder (description: the folder window's line; message: the game's popup meanwhile); done
-        /// gets its path, or null if the player cancelled.</summary>
-        public static void Pick(string description, string message, Action<string> done)
+        /// <summary>Ask for a folder (description: the folder window's line; message: the game's popup meanwhile; start:
+        /// where the window opens, by default Documents); done gets its path, or null if the player cancelled.</summary>
+        public static void Pick(string description, string message, Action<string> done, string start = null)
         {
             if (Open) return;
             string dialog =
                 "$d = New-Object System.Windows.Forms.FolderBrowserDialog\n" +
                 "$d.Description = '" + description.Replace("'", "''") + "'\n" +
                 "$d.ShowNewFolderButton = $true\n" +
-                "$d.SelectedPath = [Environment]::GetFolderPath('MyDocuments')\n" +
+                "$d.SelectedPath = " + (start != null ? "'" + start.Replace("'", "''") + "'"
+                                                      : "[Environment]::GetFolderPath('MyDocuments')") + "\n" +
                 "if ($d.ShowDialog($owner) -eq [System.Windows.Forms.DialogResult]::OK) { [Console]::Out.Write($d.SelectedPath) }\n";
             Run(dialog, Strings.T("folder.pick.header"), message, output => done(string.IsNullOrEmpty(output) ? null : output));
         }

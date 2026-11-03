@@ -287,6 +287,10 @@ namespace HsPuzzleBridge
                                  Strings.T("options.delete"), null));
             yield return PopupShot(dir, "13-folder-refused", done, () =>
                 Alert(Strings.T("folder.another.title"), Strings.T("folder.another.insideHs")));
+            yield return PopupShot(dir, "13b-folder-cant-write", done, () =>
+                Alert(Strings.T("folder.another.title"), Strings.T("folder.another.cantWrite")));
+            yield return PopupShot(dir, "13c-folder-stuck", done, () =>
+                Alert(Strings.T("folder.stuck.title"), Strings.F("folder.stuck.body", Fit.FilePath(ReplayLibrary.SavedRoot))));
             yield return PopupShot(dir, "14-folder-wait", done, () =>
                 DialogManager.Get().ShowPopup(new AlertPopup.PopupInfo
                 {

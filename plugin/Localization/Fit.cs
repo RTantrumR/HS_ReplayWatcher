@@ -27,6 +27,10 @@ namespace HsPuzzleBridge.Localization
             Floor(text);
         }
 
+        /// <summary>A folder's path for an UberText: it draws every _ as a space, with no escape; the modifier letter
+        /// low macron looks the same.</summary>
+        public static string FilePath(string path) => path.Replace('_', '\u02CD');
+
         /// <summary>A sentence: wrapped in its box, which gets room for two lines (a copied one-line text's box
         /// would leave the wrap nowhere to go: it shrank to the floor and ended in an ellipsis instead).</summary>
         public static void Wrap(UberText text)

@@ -139,12 +139,24 @@ namespace HsPuzzleBridge
             if (Plugin.RecordingsDir.Value.Length == 0) MoveGames(Plugin.DefaultRecordings, RecentDir);
         }
 
-        private static void MoveGames(string from, string to)
+        /// <summary>The chosen folder changed: the previous one's games move in (a game the new folder has already stays
+        /// behind, as does the rest of the folder). Returns how many files couldn't move.</summary>
+        public static int MoveLibrary(string from)
         {
+            if (string.IsNullOrEmpty(from)) return 0;
+            int stuck = MoveGames(from, SavedDir) + MoveGames(Path.Combine(from, "Saved"), SavedDir) +
+                        MoveGames(Path.Combine(from, "Imported"), ImportedDir);
+            if (Plugin.RecordingsDir.Value.Length == 0) stuck += MoveGames(Path.Combine(from, "Recent"), RecentDir);
+            return stuck;
+        }
+
+        private static int MoveGames(string from, string to)
+        {
+            int stuck = 0;
             try
             {
                 Directory.CreateDirectory(to);
-                if (!Directory.Exists(from)) return;
+                if (!Directory.Exists(from)) return 0;
                 bool catalog = !File.Exists(Path.Combine(to, RowsFile));
                 int moved = 0;
                 foreach (string path in Directory.GetFiles(from))
@@ -155,11 +167,20 @@ namespace HsPuzzleBridge
                     if (File.Exists(dst)) continue;
                     // One file in use (a recording still open) stays for the next open; the others still move.
                     try { File.Move(path, dst); moved++; }
-                    catch (IOException e) { Plugin.Log.LogWarning($"Replays: can't move {name} yet: {e.Message}"); }
+                    catch (IOException e)
+                    {
+                        stuck++;
+                        Plugin.Log.LogWarning($"Replays: can't move {name} yet: {e.Message}");
+                    }
                 }
                 if (moved > 0) Plugin.Log.LogInfo($"Replays: moved {moved} files from {from} to {to}");
             }
-            catch (Exception e) { Plugin.Log.LogWarning($"Replays: can't move the games from {from} to {to}: {e.Message}"); }
+            catch (Exception e)
+            {
+                stuck++;
+                Plugin.Log.LogWarning($"Replays: can't move the games from {from} to {to}: {e.Message}");
+            }
+            return stuck;
         }
 
         /// <summary>A game's recording in folder (compressed or not), or null.</summary>

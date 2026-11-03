@@ -44,6 +44,7 @@
   "options.tip.title": "Nie pytaj przy trwałym usuwaniu",
   "options.tip.body": "Zdjęcie gwiazdki z zapisanej powtórki, której nie ma już wśród ostatnich powtórek, gdy ich lista jest pełna, usuwa ją na dobre. Gdy ta opcja jest włączona, dzieje się to bez pytania. Wymaga zaznaczenia pola powyżej.",
   "options.openFolder": "Otwórz folder",
+  "options.changeFolder": "Zmień folder",
   "options.done": "@GLOBAL_DONE",
   "options.keepFewer.title": "Przechowywać mniej powtórek?",
   "options.keepFewer.body": "|4(Najstarsza powtórka zostanie usunięta.,{0} najstarsze powtórki zostaną usunięte.,{0} najstarszych powtórek zostanie usuniętych.)",
@@ -74,6 +75,9 @@
   "folder.another.insideHs": "Ten folder znajduje się w folderze Hearthstone, który może zostać wyczyszczony przez aktualizacje i naprawy gry. Wybierz folder poza nim.",
   "folder.another.recent": "Tam są przechowywane ostatnie powtórki. Wybierz inny folder.",
   "folder.another.logs": "Tam czekają na import gry przekonwertowane z Power.log. Wybierz inny folder.",
+  "folder.another.cantWrite": "W tym folderze nie można zapisywać powtórek. Wybierz inny folder.",
+  "folder.stuck.title": "Nie przeniesiono powtórek",
+  "folder.stuck.body": "Części powtórek nie udało się przenieść. Nadal znajdują się w {0}.",
 
   "import.dialog.title": "Importuj powtórki z Hearthstone",
   "import.dialog.filter": "Powtórki i pliki Power.log|*.jsonl.gz;*.jsonl;*.gz;*.log|Wszystkie pliki|*.*",

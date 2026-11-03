@@ -44,6 +44,7 @@
   "options.tip.title": "Não perguntar ao excluir",
   "options.tip.body": "Tirar a estrela de um replay salvo que não está mais entre seus replays recentes, quando eles já estão no limite, o exclui de vez. Com esta opção ativada, isso acontece sem perguntar. Requer a caixa acima.",
   "options.openFolder": "Abrir pasta",
+  "options.changeFolder": "Alterar pasta",
   "options.done": "@GLOBAL_DONE",
   "options.keepFewer.title": "Manter menos replays?",
   "options.keepFewer.body": "|4(O replay mais antigo será excluído.,Os {0} replays mais antigos serão excluídos.)",
@@ -74,6 +75,9 @@
   "folder.another.insideHs": "Essa pasta está dentro da pasta do Hearthstone, que pode ser limpa por atualizações e reparos do jogo. Escolha uma pasta fora dela.",
   "folder.another.recent": "É nela que ficam os replays recentes. Escolha outra pasta.",
   "folder.another.logs": "É nela que as partidas convertidas do Power.log aguardam a importação. Escolha outra pasta.",
+  "folder.another.cantWrite": "Não é possível salvar replays nessa pasta. Escolha outra pasta.",
+  "folder.stuck.title": "Replays não movidos",
+  "folder.stuck.body": "Alguns replays não puderam ser movidos e continuam em {0}.",
 
   "import.dialog.title": "Importar replays de Hearthstone",
   "import.dialog.filter": "Replays e arquivos Power.log|*.jsonl.gz;*.jsonl;*.gz;*.log|Todos os arquivos|*.*",

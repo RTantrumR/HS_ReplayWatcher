@@ -23,7 +23,8 @@ through a fight, or watch at up to x4.
   marked. Drag it anywhere or shrink it to its buttons; **F10** hides it.
 - **Keys:** **Space** pause · **←/→** event · **Ctrl+←/→** turn · **Enter/Backspace** one step · **+/−** speed.
 - **Recent, Saved and Imported**, as tabs in the page's title. The **star** keeps a game in a folder of your own,
-  outside the Hearthstone folder, where updates and reinstalls can't reach it.
+  outside the Hearthstone folder, where updates and reinstalls can't reach it; **Settings** changes the folder and moves
+  your games along.
 - **Share** a game with the arrow next to its place: it lands on your clipboard as a file. **Ctrl+V** on the
   Replays page takes one back, as does **Import**, which also reads a `Power.log` from Hearthstone's `Logs`.
 - **In Hearthstone's language:** English, Deutsch, Français, Italiano, Español (EU and AL), Português (BR), Polski,

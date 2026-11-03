@@ -44,6 +44,7 @@
   "options.tip.title": "刪除時不再詢問",
   "options.tip.body": "如果一場已儲存的重播已不在你的近期重播中，而近期重播已滿，取消它的星號會將其永久刪除。開啟此選項後，刪除時不再詢問。需要先勾選上方的選項。",
   "options.openFolder": "開啟資料夾",
+  "options.changeFolder": "變更資料夾",
   "options.done": "@GLOBAL_DONE",
   "options.keepFewer.title": "保留較少的重播？",
   "options.keepFewer.body": "|4(最舊的重播將被刪除。,最舊的{0}場重播將被刪除。)",
@@ -74,6 +75,9 @@
   "folder.another.insideHs": "該資料夾位於《爐石戰記》資料夾內，遊戲更新和修復可能會將其清除。請選擇該資料夾以外的位置。",
   "folder.another.recent": "近期重播就存放在那裡。請選擇其他資料夾。",
   "folder.another.logs": "轉換後的Power.log賽局會在那裡等待匯入。請選擇其他資料夾。",
+  "folder.another.cantWrite": "無法在該資料夾中儲存重播。請選擇其他資料夾。",
+  "folder.stuck.title": "重播未移動",
+  "folder.stuck.body": "部分重播無法移動，仍保留在{0}。",
 
   "import.dialog.title": "匯入《爐石戰記》重播",
   "import.dialog.filter": "重播和Power.log檔案|*.jsonl.gz;*.jsonl;*.gz;*.log|所有檔案|*.*",

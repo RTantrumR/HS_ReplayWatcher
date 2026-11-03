@@ -44,6 +44,7 @@
   "options.tip.title": "No preguntar al borrar",
   "options.tip.body": "Si le quitas la estrella a una repetición guardada que ya no está entre tus repeticiones recientes y estas llegaron al máximo, se borrará definitivamente. Con esta opción activada, eso ocurre sin preguntar. Requiere la casilla de arriba.",
   "options.openFolder": "Abrir carpeta",
+  "options.changeFolder": "Cambiar carpeta",
   "options.done": "@GLOBAL_DONE",
   "options.keepFewer.title": "¿Conservar menos repeticiones?",
   "options.keepFewer.body": "|4(Se borrará la repetición más antigua.,Se borrarán las {0} repeticiones más antiguas.)",
@@ -74,6 +75,9 @@
   "folder.another.insideHs": "Esa carpeta está dentro de la carpeta de Hearthstone, que las actualizaciones y reparaciones del juego pueden vaciar. Elige una carpeta fuera de ella.",
   "folder.another.recent": "Ahí se conservan las repeticiones recientes. Elige otra carpeta.",
   "folder.another.logs": "Ahí esperan las partidas convertidas de Power.log para importarse. Elige otra carpeta.",
+  "folder.another.cantWrite": "No se pueden guardar repeticiones en esa carpeta. Elige otra carpeta.",
+  "folder.stuck.title": "Repeticiones sin mover",
+  "folder.stuck.body": "Algunas repeticiones no se pudieron mover y siguen en {0}.",
 
   "import.dialog.title": "Importar repeticiones de Hearthstone",
   "import.dialog.filter": "Repeticiones y archivos Power.log|*.jsonl.gz;*.jsonl;*.gz;*.log|Todos los archivos|*.*",

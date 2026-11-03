@@ -44,6 +44,7 @@
   "options.tip.title": "完全に削除する時に確認しない",
   "options.tip.body": "最近のリプレイがいっぱいの時、もう最近のリプレイに含まれていない保存済みリプレイのスターを外すと、そのリプレイは完全に削除される。これをオンにすると、確認なしで削除されるぞ。上の項目もオンにする必要がある。",
   "options.openFolder": "フォルダを開く",
+  "options.changeFolder": "フォルダを変更",
   "options.done": "@GLOBAL_DONE",
   "options.keepFewer.title": "保管するリプレイを減らすのか？",
   "options.keepFewer.body": "|4(最も古いリプレイが削除される。,古い順にリプレイ{0}件が削除される。)",
@@ -74,6 +75,9 @@
   "folder.another.insideHs": "そのフォルダはハースストーンのフォルダの中にある。ゲームのアップデートや修復で消去されることがあるから、その外にあるフォルダを選んでくれ。",
   "folder.another.recent": "そこは最近のリプレイの保管場所だ。別のフォルダを選んでくれ。",
   "folder.another.logs": "そこは変換されたPower.logの対戦がインポートを待つ場所だ。別のフォルダを選んでくれ。",
+  "folder.another.cantWrite": "そのフォルダにはリプレイを保存できない。別のフォルダを選んでくれ。",
+  "folder.stuck.title": "移動できなかったリプレイ",
+  "folder.stuck.body": "一部のリプレイを移動できなかった。{0}に残っている。",
 
   "import.dialog.title": "ハースストーンのリプレイをインポート",
   "import.dialog.filter": "リプレイとPower.logファイル|*.jsonl.gz;*.jsonl;*.gz;*.log|すべてのファイル|*.*",

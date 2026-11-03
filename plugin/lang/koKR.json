@@ -44,6 +44,7 @@
   "options.tip.title": "삭제 시 묻지 않음",
   "options.tip.body": "최근 리플레이가 가득 찬 상태에서 최근 리플레이에 더 이상 없는 저장한 리플레이의 별을 해제하면, 해당 리플레이가 영구히 삭제됩니다. 이 설정을 켜면 묻지 않고 삭제됩니다. 위의 설정이 켜져 있어야 합니다.",
   "options.openFolder": "폴더 열기",
+  "options.changeFolder": "폴더 변경",
   "options.done": "@GLOBAL_DONE",
   "options.keepFewer.title": "리플레이를 더 적게 보관하시겠습니까?",
   "options.keepFewer.body": "|4(가장 오래된 리플레이가 삭제됩니다.,가장 오래된 리플레이 {0}개가 삭제됩니다.)",
@@ -74,6 +75,9 @@
   "folder.another.insideHs": "이 폴더는 하스스톤 폴더 안에 있어 게임 업데이트나 복구 시 지워질 수 있습니다. 하스스톤 폴더 밖의 폴더를 선택해 주세요.",
   "folder.another.recent": "이 폴더에는 최근 리플레이가 보관됩니다. 다른 폴더를 선택해 주세요.",
   "folder.another.logs": "이 폴더에서는 변환된 Power.log 게임이 가져오기를 기다립니다. 다른 폴더를 선택해 주세요.",
+  "folder.another.cantWrite": "이 폴더에는 리플레이를 저장할 수 없습니다. 다른 폴더를 선택해 주세요.",
+  "folder.stuck.title": "이동하지 못한 리플레이",
+  "folder.stuck.body": "일부 리플레이를 이동하지 못했습니다. {0}에 남아 있습니다.",
 
   "import.dialog.title": "하스스톤 리플레이 가져오기",
   "import.dialog.filter": "리플레이 및 Power.log 파일|*.jsonl.gz;*.jsonl;*.gz;*.log|모든 파일|*.*",

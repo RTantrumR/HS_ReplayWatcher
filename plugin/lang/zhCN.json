@@ -44,6 +44,7 @@
   "options.tip.title": "删除时不再询问",
   "options.tip.body": "如果一个已保存的录像已不在你的最近录像中，而最近录像已满，取消它的星标会将其永久删除。开启此选项后，删除时不再询问。需要先勾选上方的选项。",
   "options.openFolder": "打开文件夹",
+  "options.changeFolder": "更改文件夹",
   "options.done": "@GLOBAL_DONE",
   "options.keepFewer.title": "保留更少的录像？",
   "options.keepFewer.body": "|4(最早的录像将被删除。,最早的{0}个录像将被删除。)",
@@ -74,6 +75,9 @@
   "folder.another.insideHs": "该文件夹位于《炉石传说》文件夹内，游戏更新和修复可能会将其清空。请选择该文件夹之外的位置。",
   "folder.another.recent": "最近录像就存放在那里。请选择其他文件夹。",
   "folder.another.logs": "转换后的Power.log对局在那里等待导入。请选择其他文件夹。",
+  "folder.another.cantWrite": "无法在该文件夹中保存录像。请选择其他文件夹。",
+  "folder.stuck.title": "录像未移动",
+  "folder.stuck.body": "部分录像无法移动，仍保留在{0}。",
 
   "import.dialog.title": "导入《炉石传说》录像",
   "import.dialog.filter": "录像和Power.log文件|*.jsonl.gz;*.jsonl;*.gz;*.log|所有文件|*.*",

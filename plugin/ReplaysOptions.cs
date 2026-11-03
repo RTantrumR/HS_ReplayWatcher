@@ -15,8 +15,9 @@ namespace HsPuzzleBridge
     /// - Top inset, one row: its label, how many recent games keep their recordings (the master volume slider,
     ///   Library.KeepGames), the count and its storage. Lowering it below the games there asks first, then scans,
     ///   which deletes the oldest. Its texts are as bright as the checkboxes' labels.
-    /// - Bottom inset: "Don't ask when removing" (Library.NoAskRemove), and, only while that is on, "Don't ask when
-    ///   deleting" (Library.NoAskDelete; its tooltip says what it covers). Unticking the first unticks the second.
+    /// - Bottom inset: the replays folder's path and the prefab's Restore Defaults button, as Change folder (the games
+    ///   move along), one row above "Don't ask when removing" (Library.NoAskRemove), and, only while that is on, "Don't
+    ///   ask when deleting" (Library.NoAskDelete; its tooltip says what it covers). Unticking the first unticks the second.
     /// - Buttons: Open folder (the saved and imported games' folder, in Explorer) and Done. A click outside closes it.
     /// </summary>
     internal static class ReplaysOptions
@@ -29,7 +30,7 @@ namespace HsPuzzleBridge
         private static GameObject _root;
         private static Vector3 _normalScale;
         private static ScrollbarControl _keep;
-        private static UberText _keepLabel, _keepTitle;
+        private static UberText _keepLabel, _keepTitle, _folderLabel;
         private static CheckBox _noAskRemove, _noAskDelete;
         private static UberText _deleteLabel;
         private static Color _labelColor;
@@ -50,6 +51,7 @@ namespace HsPuzzleBridge
             _noAskRemove.SetChecked(Plugin.NoAskRemove.Value);
             _noAskDelete.SetChecked(Plugin.NoAskRemove.Value && Plugin.NoAskDelete.Value);
             ShowDeleteLocked();
+            if (_folderLabel != null) _folderLabel.Text = Shorten(ReplayLibrary.HasSavedDir ? ReplayLibrary.SavedRoot : Plugin.Recordings);
             UniversalInputManager.Get().SetGameDialogActive(true);
             _root.SetActive(true);
             AnimationUtil.ShowWithPunch(_root, 0.01f * _normalScale, 1.1f * _normalScale, _normalScale, null, noFade: true);
@@ -118,7 +120,7 @@ namespace HsPuzzleBridge
             var restore = Find(t, "RestoreDefaultButton");
             var music = Find(t, "MusicVolume");
             var dialog = Find(t, "DialogVolume");
-            foreach (var hidden in new[] { restore, music, dialog, Find(t, "SoundEffectsVolume"), Find(t, "AmbientVolume") })
+            foreach (var hidden in new[] { music, dialog, Find(t, "SoundEffectsVolume"), Find(t, "AmbientVolume") })
                 hidden?.gameObject.SetActive(false);
             _keep = Find(t, "MasterVolume")?.GetComponent<ScrollbarControl>();
             var keepLabel = Find(t, "MasterVolumeLabel")?.GetComponent<UberText>();
@@ -126,13 +128,8 @@ namespace HsPuzzleBridge
             {
                 keepLabel.Text = Strings.T("options.keepLabel");
                 Fit.Label(keepLabel);
-                var value = UnityEngine.Object.Instantiate(keepLabel.gameObject, keepLabel.transform.parent, false);
-                value.name = "KeepValue";
-                // The copy brings the original's rendered text object along; UberText makes its own (as NewText).
-                foreach (Transform child in value.transform)
-                    if (child.name.StartsWith("UberText_RenderObject")) UnityEngine.Object.Destroy(child.gameObject);
-                _keepLabel = value.GetComponent<UberText>();
-                Fit.Label(_keepLabel);
+                _keepLabel = CopyText(keepLabel, "KeepValue");
+                _folderLabel = CopyText(keepLabel, "FolderPath");
                 _keepTitle = keepLabel;
             }
             if (_keep != null)
@@ -176,7 +173,7 @@ namespace HsPuzzleBridge
                 _deleteLabel = _noAskDelete.m_uberText;
                 _labelColor = _deleteLabel != null ? _deleteLabel.TextColor : Color.white;
                 // The slider's texts are dimmer in the prefab: as bright as these.
-                foreach (var text in new[] { _keepTitle, _keepLabel })
+                foreach (var text in new[] { _keepTitle, _keepLabel, _folderLabel })
                     if (text != null) text.TextColor = _labelColor;
                 _noAskRemove.AddEventListener(UIEventType.RELEASE, e =>
                 {
@@ -199,10 +196,12 @@ namespace HsPuzzleBridge
             }
 
             KeepRow(t);
+            FolderRow(t, restore);
 
             // The double button: Open folder and Done.
             Button(t, "Button_left", "ButtonText_left", Strings.T("options.openFolder"), OpenFolder);
             Button(t, "Button_right", "ButtonText_right", Strings.T("options.done"), Hide);
+            Button(t, "RestoreDefaultButton", "ButtonText", Strings.T("options.changeFolder"), ChangeFolder);
 
             var bar = BnetBar.Get();
             var zone = bar != null && bar.m_menuButton != null ? bar.m_menuButton.GetComponent<TooltipZone>() : null;
@@ -216,6 +215,19 @@ namespace HsPuzzleBridge
             if (!whole) Plugin.Log.LogWarning("Replay settings: the Sound Options popup has changed; some settings are missing");
             Plugin.Log.LogInfo("Replay settings popup built");
             return true;
+        }
+
+        /// <summary>A copy of a text beside it. The copy brings the original's rendered text object along; UberText makes
+        /// its own (as NewText).</summary>
+        private static UberText CopyText(UberText text, string name)
+        {
+            var value = UnityEngine.Object.Instantiate(text.gameObject, text.transform.parent, false);
+            value.name = name;
+            foreach (Transform child in value.transform)
+                if (child.name.StartsWith("UberText_RenderObject")) UnityEngine.Object.Destroy(child.gameObject);
+            var copy = value.GetComponent<UberText>();
+            Fit.Label(copy);
+            return copy;
         }
 
         private static void Button(Transform root, string name, string textName, string text, Action onRelease)
@@ -269,6 +281,34 @@ namespace HsPuzzleBridge
             PlaceRowText(_keepTitle, left, sliderLeft - gap, z, UberText.AlignmentOptions.Right);
             PlaceRowText(_keepLabel, sliderRight + gap, right, z, UberText.AlignmentOptions.Left);
         }
+
+        /// <summary>The path and the Change folder button, one checkbox row above the first box: the path from the boxes'
+        /// left edge, the button's right edge as far in on the other side.</summary>
+        private static void FolderRow(Transform root, Transform button)
+        {
+            if (_folderLabel == null || button == null || _noAskRemove == null || _noAskDelete == null) return;
+            var frame = Bounds(Find(root, "OptionFrame"));
+            var box = Bounds(_noAskRemove.transform);
+            if (frame.size.x <= 0f || box.size.x <= 0f)
+            {
+                Plugin.Log.LogWarning("Replay settings: can't measure the frame or the boxes; the folder row stays hidden");
+                _folderLabel.gameObject.SetActive(false);
+                button.gameObject.SetActive(false);
+                _folderLabel = null;
+                return;
+            }
+            float left = box.min.x, right = 2f * frame.center.x - left;
+            float z = box.center.z + (box.center.z - Bounds(_noAskDelete.transform).center.z);
+            var drawn = Bounds(button);
+            button.position += new Vector3(right - drawn.max.x, 0f, z - drawn.center.z);
+            PlaceRowText(_folderLabel, left, right - drawn.size.x - KeepGap * (right - left), z, UberText.AlignmentOptions.Left);
+        }
+
+        private const int PathChars = 44;
+
+        /// <summary>A long path by its end, the part that tells folders apart.</summary>
+        private static string Shorten(string path) =>
+            Fit.FilePath(path.Length <= PathChars ? path : "…" + path.Substring(path.Length - PathChars + 1));
 
         /// <summary>A text's box from x0 to x1 (world), centred on z, the text aligned in it.</summary>
         private static void PlaceRowText(UberText text, float x0, float x1, float z, UberText.AlignmentOptions align)
@@ -359,6 +399,12 @@ namespace HsPuzzleBridge
                     _keep.SetValue(ToUnit(Plugin.KeepGames.Value));
                     ShowKept(Plugin.KeepGames.Value);
                 });
+        }
+
+        private static void ChangeFolder()
+        {
+            Hide();
+            ReplaysUi.ChangeSavedDir();
         }
 
         /// <summary>The saved and imported games' folder in Explorer (the imported one alone while none is chosen).</summary>

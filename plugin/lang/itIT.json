@@ -44,6 +44,7 @@
   "options.tip.title": "Non chiedere conferma quando elimini",
   "options.tip.body": "Togliere la stella a un replay salvato che non è più tra i tuoi replay recenti, quando questi sono al completo, lo elimina definitivamente. Con questa opzione attiva, succede senza chiedere conferma. Richiede la casella qui sopra.",
   "options.openFolder": "Apri cartella",
+  "options.changeFolder": "Cambia cartella",
   "options.done": "@GLOBAL_DONE",
   "options.keepFewer.title": "Conservare meno replay?",
   "options.keepFewer.body": "|4(Il replay più vecchio verrà eliminato.,I {0} replay più vecchi verranno eliminati.)",
@@ -74,6 +75,9 @@
   "folder.another.insideHs": "Questa cartella si trova nella cartella di Hearthstone, che può essere svuotata da aggiornamenti e riparazioni del gioco. Scegli una cartella al di fuori di essa.",
   "folder.another.recent": "Lì vengono conservati i replay recenti. Scegli un'altra cartella.",
   "folder.another.logs": "Lì le partite convertite da un Power.log attendono di essere importate. Scegli un'altra cartella.",
+  "folder.another.cantWrite": "Non è possibile salvare i replay in quella cartella. Scegli un'altra cartella.",
+  "folder.stuck.title": "Replay non spostati",
+  "folder.stuck.body": "Alcuni replay non sono stati spostati e si trovano ancora in {0}.",
 
   "import.dialog.title": "Importa replay di Hearthstone",
   "import.dialog.filter": "Replay e file Power.log|*.jsonl.gz;*.jsonl;*.gz;*.log|Tutti i file|*.*",

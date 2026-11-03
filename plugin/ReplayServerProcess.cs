@@ -70,6 +70,13 @@ namespace HsPuzzleBridge
             }
         }
 
+        /// <summary>Give a running scan time to finish (it gzips and deletes in the folders it was started on).</summary>
+        public static void WaitForScan(int ms)
+        {
+            try { if (_scan != null && !_scan.HasExited) _scan.WaitForExit(ms); }
+            catch (Exception e) { Plugin.Log.LogWarning("Catalog scan wait: " + e.Message); }
+        }
+
         /// <summary>True once after a catalog scan finished (the rows file is current).</summary>
         public static bool TakeScanDone()
         {

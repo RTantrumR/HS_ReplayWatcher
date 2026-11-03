@@ -44,6 +44,7 @@
   "options.tip.title": "Ne pas demander avant de supprimer",
   "options.tip.body": "Retirer l’étoile d’un replay enregistré qui ne fait plus partie de vos replays récents, quand leur liste est pleine, le supprime définitivement. Avec cette option, cela se fait sans confirmation. Nécessite la case ci-dessus.",
   "options.openFolder": "Ouvrir le dossier",
+  "options.changeFolder": "Changer de dossier",
   "options.done": "@GLOBAL_DONE",
   "options.keepFewer.title": "Conserver moins de replays ?",
   "options.keepFewer.body": "|4(Le replay le plus ancien sera supprimé.,Les {0} replays les plus anciens seront supprimés.)",
@@ -74,6 +75,9 @@
   "folder.another.insideHs": "Ce dossier se trouve dans le dossier de Hearthstone, que les mises à jour et les réparations du jeu peuvent vider. Veuillez choisir un dossier en dehors de celui-ci.",
   "folder.another.recent": "C’est là que sont conservés les replays récents. Veuillez choisir un autre dossier.",
   "folder.another.logs": "C’est là que les parties converties depuis un Power.log attendent d’être importées. Veuillez choisir un autre dossier.",
+  "folder.another.cantWrite": "Impossible d’enregistrer des replays dans ce dossier. Veuillez choisir un autre dossier.",
+  "folder.stuck.title": "Replays non déplacés",
+  "folder.stuck.body": "Certains replays n’ont pas pu être déplacés et se trouvent toujours dans {0}.",
 
   "import.dialog.title": "Importer des replays Hearthstone",
   "import.dialog.filter": "Replays et fichiers Power.log|*.jsonl.gz;*.jsonl;*.gz;*.log|Tous les fichiers|*.*",
