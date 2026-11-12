@@ -90,6 +90,7 @@ namespace HsPuzzleBridge
             FrameProbe = Config.Bind("Debug", "FrameProbe", false,
                 "Log every frame over 40 ms during a replay or on the Replays page, with the time each part of the plugin took (dev tool).");
 
+            ReplayLibrary.LeaveDesktop();
             new Harmony(Info.Metadata.GUID).PatchAll();
             Log.LogInfo($"HS Replay Watcher loaded (recorder {(RecorderEnabled.Value ? "on" : "off")}, dir {Recordings})");
         }

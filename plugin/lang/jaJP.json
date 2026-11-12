@@ -78,6 +78,8 @@
   "folder.another.cantWrite": "そのフォルダにはリプレイを保存できない。別のフォルダを選んでくれ。",
   "folder.stuck.title": "移動できなかったリプレイ",
   "folder.stuck.body": "一部のリプレイを移動できなかった。{0}に残っている。",
+  "folder.moved.title": "リプレイを移動した",
+  "folder.moved.body": "リプレイはデスクトップに置かれていたので、{0}に移動した。リプレイ設定の「フォルダを変更」で別の場所を選べる。",
 
   "import.dialog.title": "ハースストーンのリプレイをインポート",
   "import.dialog.filter": "リプレイとPower.logファイル|*.jsonl.gz;*.jsonl;*.gz;*.log|すべてのファイル|*.*",

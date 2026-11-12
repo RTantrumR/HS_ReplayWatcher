@@ -78,6 +78,8 @@
   "folder.another.cantWrite": "无法在该文件夹中保存录像。请选择其他文件夹。",
   "folder.stuck.title": "录像未移动",
   "folder.stuck.body": "部分录像无法移动，仍保留在{0}。",
+  "folder.moved.title": "录像已移动",
+  "folder.moved.body": "你的录像原先放在桌面上，现已移至{0}。可在录像设置中通过“更改文件夹”选择其他位置。",
 
   "import.dialog.title": "导入《炉石传说》录像",
   "import.dialog.filter": "录像和Power.log文件|*.jsonl.gz;*.jsonl;*.gz;*.log|所有文件|*.*",

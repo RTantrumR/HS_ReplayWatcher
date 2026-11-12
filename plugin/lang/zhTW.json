@@ -78,6 +78,8 @@
   "folder.another.cantWrite": "無法在該資料夾中儲存重播。請選擇其他資料夾。",
   "folder.stuck.title": "重播未移動",
   "folder.stuck.body": "部分重播無法移動，仍保留在{0}。",
+  "folder.moved.title": "重播已移動",
+  "folder.moved.body": "你的重播原本放在桌面上，現已移至{0}。可在重播設定中透過「變更資料夾」選擇其他位置。",
 
   "import.dialog.title": "匯入《爐石戰記》重播",
   "import.dialog.filter": "重播和Power.log檔案|*.jsonl.gz;*.jsonl;*.gz;*.log|所有檔案|*.*",

@@ -78,6 +78,8 @@
   "folder.another.cantWrite": "Replays can't be saved in that folder. Please choose another folder.",
   "folder.stuck.title": "Replays not moved",
   "folder.stuck.body": "Some replays couldn't be moved and are still in {0}.",
+  "folder.moved.title": "Replays moved",
+  "folder.moved.body": "Your replays were on the Desktop and are now in {0}. \"Change folder\" in the Replay Settings chooses another place.",
 
   "import.dialog.title": "Import Hearthstone replays",
   "import.dialog.filter": "Replays and Power.log files|*.jsonl.gz;*.jsonl;*.gz;*.log|All files|*.*",

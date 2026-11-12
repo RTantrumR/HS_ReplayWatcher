@@ -78,6 +78,8 @@
   "folder.another.cantWrite": "이 폴더에는 리플레이를 저장할 수 없습니다. 다른 폴더를 선택해 주세요.",
   "folder.stuck.title": "이동하지 못한 리플레이",
   "folder.stuck.body": "일부 리플레이를 이동하지 못했습니다. {0}에 남아 있습니다.",
+  "folder.moved.title": "리플레이 이동됨",
+  "folder.moved.body": "리플레이가 바탕 화면에 있어 다음 위치로 옮겼습니다: {0}. 리플레이 설정의 '폴더 변경'에서 다른 위치를 선택할 수 있습니다.",
 
   "import.dialog.title": "하스스톤 리플레이 가져오기",
   "import.dialog.filter": "리플레이 및 Power.log 파일|*.jsonl.gz;*.jsonl;*.gz;*.log|모든 파일|*.*",

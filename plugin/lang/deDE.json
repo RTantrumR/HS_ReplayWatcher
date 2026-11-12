@@ -78,6 +78,8 @@
   "folder.another.cantWrite": "In diesem Ordner können keine Replays gespeichert werden. Bitte wählt einen anderen Ordner.",
   "folder.stuck.title": "Replays nicht verschoben",
   "folder.stuck.body": "Einige Replays konnten nicht verschoben werden und liegen weiterhin in {0}.",
+  "folder.moved.title": "Replays verschoben",
+  "folder.moved.body": "Eure Replays lagen auf dem Desktop und befinden sich jetzt in {0}. Mit „Ordner ändern“ in den Replay-Einstellungen wählt ihr einen anderen Ort.",
 
   "import.dialog.title": "Hearthstone-Replays importieren",
   "import.dialog.filter": "Replays und Power.log-Dateien|*.jsonl.gz;*.jsonl;*.gz;*.log|Alle Dateien|*.*",

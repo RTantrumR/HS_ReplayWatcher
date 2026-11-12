@@ -479,6 +479,8 @@ namespace HsPuzzleBridge
             string full = Path.GetFullPath(path);
             // A drive's root keeps its backslash: "E:" alone means the current folder on that drive.
             if (full != Path.GetPathRoot(full)) full = full.TrimEnd(Path.DirectorySeparatorChar, Path.AltDirectorySeparatorChar);
+            // The folder window's tree starts at the Desktop and opens on Documents: OK right away is one of those.
+            if (ReplayLibrary.IsSharedPlace(full)) full = Path.Combine(full, "HS Replays");
             string key = Norm(full), hs = Norm(Path.Combine(Application.dataPath, ".."));
             string old = Plugin.SavedDir.Value;
             if (old.Length > 0 && key == Norm(old)) return false;
@@ -509,6 +511,16 @@ namespace HsPuzzleBridge
             ReplayLibrary.SplitSavedDir();
             if (stuck > 0) Alert(Strings.T("folder.stuck.title"), Strings.F("folder.stuck.body", Fit.FilePath(old)));
             return true;
+        }
+
+        /// <summary>Once, at the page's first open after <see cref="ReplayLibrary.LeaveDesktop"/> moved the games.</summary>
+        internal static void TellMovedOffDesktop()
+        {
+            string to = ReplayLibrary.MovedOffDesktop, stuck = ReplayLibrary.StuckOnDesktop;
+            if (to == null) return;
+            ReplayLibrary.MovedOffDesktop = ReplayLibrary.StuckOnDesktop = null;
+            Alert(Strings.T("folder.moved.title"), Strings.F("folder.moved.body", Fit.FilePath(to)));
+            if (stuck != null) Alert(Strings.T("folder.stuck.title"), Strings.F("folder.stuck.body", Fit.FilePath(stuck)));
         }
 
         private static bool CanWrite(string folder)
@@ -578,7 +590,7 @@ namespace HsPuzzleBridge
 
         // The saved games that came from the imported list (one id a line, in the saved folder): unsaved once they
         // are gone from there, they go back to it, not to the recent list.
-        private const string FromImportedFile = ".from_imported.txt";
+        internal const string FromImportedFile = ".from_imported.txt";
 
         private static bool FromImported(string id)
         {

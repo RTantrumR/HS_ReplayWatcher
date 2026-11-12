@@ -102,6 +102,7 @@ namespace HsPuzzleBridge
             SplitSavedDir();
             LoadRows();
             ReplayServerProcess.ScanCatalog();
+            ReplaysUi.TellMovedOffDesktop();
         }
 
         /// <summary>Put a view on the page (every view's rows are kept built; the files are re-read in case
@@ -150,6 +151,64 @@ namespace HsPuzzleBridge
             return stuck;
         }
 
+        /// <summary>Where a chosen folder on the Desktop was moved to at this start (null: nothing moved), and the
+        /// Desktop's path if some of its files couldn't follow; the page says so at its next open.</summary>
+        public static string MovedOffDesktop, StuckOnDesktop;
+
+        /// <summary>At start: the folder window could hand back the Desktop itself (its tree starts there), which put
+        /// Recent, Saved and Imported loose on it. Such a setup moves under %LOCALAPPDATA% (the three folders go from
+        /// the Desktop once empty; anything else in them stays, with its folder).</summary>
+        public static void LeaveDesktop()
+        {
+            string desktop = SavedRoot;
+            if (string.IsNullOrEmpty(desktop) || !IsDesktop(desktop)) return;
+            string to = Path.Combine(Plugin.DataDir, "Replays");
+            try { Directory.CreateDirectory(to); }
+            catch (Exception e)
+            {
+                Plugin.Log.LogWarning($"Replays: can't move off the Desktop, no folder {to}: {e.Message}");
+                return;
+            }
+            Plugin.SavedDir.Value = to;
+            int stuck = MoveLibrary(desktop);
+            foreach (string name in new[] { "Recent", "Saved", "Imported" })
+            {
+                string left = Path.Combine(desktop, name);
+                try { if (Directory.Exists(left)) Directory.Delete(left); } // only an empty one goes
+                catch (IOException) { Plugin.Log.LogInfo($"Replays: {left} holds other files, left in place"); }
+                catch (Exception e) { Plugin.Log.LogWarning($"Replays: can't remove {left}: {e.Message}"); }
+            }
+            MovedOffDesktop = to;
+            StuckOnDesktop = stuck > 0 ? desktop : null;
+            Plugin.Log.LogInfo($"Replays: the folder was the Desktop ({desktop}); the games moved to {to}");
+        }
+
+        private static bool IsDesktop(string path) =>
+            SamePath(path, Environment.GetFolderPath(Environment.SpecialFolder.DesktopDirectory)) ||
+            SamePath(path, Environment.GetFolderPath(Environment.SpecialFolder.CommonDesktopDirectory));
+
+        /// <summary>A place everything else of the player's lies in too (the Desktop, Documents, Downloads, the user's
+        /// folder, a drive's top): the replays' three folders get a folder of their own there.</summary>
+        public static bool IsSharedPlace(string path)
+        {
+            string full = Path.GetFullPath(path), profile = Environment.GetFolderPath(Environment.SpecialFolder.UserProfile);
+            return full == Path.GetPathRoot(full) || IsDesktop(full) || SamePath(full, profile) ||
+                   SamePath(full, Environment.GetFolderPath(Environment.SpecialFolder.MyDocuments)) ||
+                   (profile.Length > 0 && SamePath(full, Path.Combine(profile, "Downloads")));
+        }
+
+        private static bool SamePath(string a, string b)
+        {
+            if (string.IsNullOrEmpty(a) || string.IsNullOrEmpty(b)) return false;
+            char[] ends = { Path.DirectorySeparatorChar, Path.AltDirectorySeparatorChar };
+            try
+            {
+                return string.Equals(Path.GetFullPath(a).TrimEnd(ends), Path.GetFullPath(b).TrimEnd(ends),
+                                     StringComparison.OrdinalIgnoreCase);
+            }
+            catch (Exception) { return false; } // a path Windows can't read is no known folder
+        }
+
         private static int MoveGames(string from, string to)
         {
             int stuck = 0;
@@ -162,7 +221,8 @@ namespace HsPuzzleBridge
                 foreach (string path in Directory.GetFiles(from))
                 {
                     string name = Path.GetFileName(path);
-                    if (!RecordingName.IsMatch(name) && !(catalog && name.StartsWith(".catalog."))) continue;
+                    if (!RecordingName.IsMatch(name) && !(catalog && name.StartsWith(".catalog.")) &&
+                        name != ReplaysUi.FromImportedFile) continue;
                     string dst = Path.Combine(to, name);
                     if (File.Exists(dst)) continue;
                     // One file in use (a recording still open) stays for the next open; the others still move.

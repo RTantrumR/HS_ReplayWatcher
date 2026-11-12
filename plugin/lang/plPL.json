@@ -78,6 +78,8 @@
   "folder.another.cantWrite": "W tym folderze nie można zapisywać powtórek. Wybierz inny folder.",
   "folder.stuck.title": "Nie przeniesiono powtórek",
   "folder.stuck.body": "Części powtórek nie udało się przenieść. Nadal znajdują się w {0}.",
+  "folder.moved.title": "Przeniesiono powtórki",
+  "folder.moved.body": "Twoje powtórki były na Pulpicie i znajdują się teraz w {0}. Opcja „Zmień folder” w ustawieniach powtórek pozwala wybrać inne miejsce.",
 
   "import.dialog.title": "Importuj powtórki z Hearthstone",
   "import.dialog.filter": "Powtórki i pliki Power.log|*.jsonl.gz;*.jsonl;*.gz;*.log|Wszystkie pliki|*.*",

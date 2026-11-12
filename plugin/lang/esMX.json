@@ -78,6 +78,8 @@
   "folder.another.cantWrite": "No se pueden guardar repeticiones en esa carpeta. Elige otra carpeta.",
   "folder.stuck.title": "Repeticiones sin mover",
   "folder.stuck.body": "Algunas repeticiones no se pudieron mover y siguen en {0}.",
+  "folder.moved.title": "Repeticiones movidas",
+  "folder.moved.body": "Tus repeticiones estaban en el Escritorio y ahora están en {0}. Con \"Cambiar carpeta\", en Configuración de repeticiones, puedes elegir otro lugar.",
 
   "import.dialog.title": "Importar repeticiones de Hearthstone",
   "import.dialog.filter": "Repeticiones y archivos Power.log|*.jsonl.gz;*.jsonl;*.gz;*.log|Todos los archivos|*.*",
