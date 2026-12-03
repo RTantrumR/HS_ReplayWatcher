@@ -7,7 +7,9 @@ namespace HsPuzzleBridge
     /// animates the combat for 10-30 s, and only after that is the player really back in the shop. A replay
     /// needs that moment to resume the shop where the player saw it, instead of idling through the time the
     /// original client spent on the combat. It is the same edge the replay plugin reports as "combatdone": the
-    /// executed (not real-time) BACON_IN_COMBAT_PHASE on the game entity going 1 -> 0. Written as a
+    /// executed (not real-time) fight ending on the game entity (BgPhase.InCombat going false: BACON_IN_COMBAT_PHASE
+    /// 1 -> 0, or the Timewarped Tavern opening; recorders before that fix noted a Timewarped fight only when that
+    /// shop closed, and the server ignores such notes). Written as a
     /// {"kind":"note","text":"combat_done"} line; only for real games (local replays are not the original).
     /// </summary>
     internal static class CombatDoneNote
@@ -19,7 +21,7 @@ namespace HsPuzzleBridge
         {
             var network = global::Network.Get();
             bool realGame = network != null && network.IsConnectedToGameServer() && !LocalServer.Active;
-            int phase = realGame ? GameState.Get()?.GetGameEntity()?.GetTag(GAME_TAG.BACON_IN_COMBAT_PHASE) ?? 0 : 0;
+            int phase = realGame && BgPhase.InCombat() ? 1 : 0;
             if (_lastPhase == 1 && phase == 0 && realGame) PacketRecorder.Note(Text);
             _lastPhase = phase;
         }

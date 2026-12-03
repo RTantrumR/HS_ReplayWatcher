@@ -20,6 +20,16 @@ from .proto import encode
 
 GAME_RESET_BLOCK = 11  # PegasusGame.HistoryBlock.Type.GAME_RESET
 TAG_ZONE = 49          # GAME_TAG.ZONE
+TAG_BACON_IN_COMBAT_PHASE = 1522         # GAME_TAG.BACON_IN_COMBAT_PHASE (on the game entity)
+TAG_BACON_ALT_TAVERN_IN_PROGRESS = 4451  # GAME_TAG.BACON_ALT_TAVERN_IN_PROGRESS (on the game entity)
+
+
+def in_combat(game_entity_tags: dict[int, int]) -> bool:
+    """A BG fight is on: BACON_IN_COMBAT_PHASE is 1 and the Timewarped Tavern is not open. That shop opens right
+    after a fight, at the shop turn, and the server keeps BACON_IN_COMBAT_PHASE at 1 until it is over (measured on
+    every visit in client 37.2 recordings and Power.logs); the fight itself has ended when it opens."""
+    return (game_entity_tags.get(TAG_BACON_IN_COMBAT_PHASE) == 1
+            and not game_entity_tags.get(TAG_BACON_ALT_TAVERN_IN_PROGRESS))
 
 
 @dataclass

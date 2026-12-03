@@ -9,7 +9,7 @@ namespace HsPuzzleBridge
     /// replay splits the fight into its visible blocks (hsserver/combatblocks.py) and puts each on the timeline;
     /// these notes give the moment the original client began each one, so the ticks sit where the animation is.
     /// Written as {"kind":"note","text":"block TYPE SOURCE TARGET"} (HistoryBlock.Type and entity ids, as the
-    /// PowerStart had them), only in real games and only while the executed BACON_IN_COMBAT_PHASE is 1. Every
+    /// PowerStart had them), only in real games and only while a fight is on (BgPhase.InCombat, executed tags). Every
     /// top-level block is noted (also the engine's); the server matches them to its blocks by type and source.
     /// In a replay the same block starts end a paused walk through a combat (ReplaySpeed.OnCombatBlockStart).
     /// </summary>
@@ -28,7 +28,7 @@ namespace HsPuzzleBridge
                 if (network == null || !network.IsConnectedToGameServer()) return;
                 var list = Current(__instance);
                 if (list == null || !list.IsStartOfBlock() || list.GetParent() != null || list.IsSubSpellTaskList()) return;
-                if (GameState.Get()?.GetGameEntity()?.GetTag(GAME_TAG.BACON_IN_COMBAT_PHASE) != 1) return;
+                if (!BgPhase.InCombat()) return;
                 var start = list.GetBlockStart();
                 if (start == null) return;
                 if (LocalServer.Active)

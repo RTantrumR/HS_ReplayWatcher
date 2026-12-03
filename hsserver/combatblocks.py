@@ -10,18 +10,18 @@ A block is visible when it shows something: an attack, a death phase, or a trigg
 board (a minion, trinket, hero, hero power, quest...). Engine blocks (sources: the game entity, a player, an
 enchantment such as the 8-player shop enchant, or no entity) go with the next visible block, as does anything
 between blocks; whatever precedes the first visible block goes with it. Only packets sent while
-BACON_IN_COMBAT_PHASE is 1 and holding at least one ATTACK block are split: the combat's setup and cleanup
+a fight is on (gamestate.in_combat) and holding at least one ATTACK block are split: the combat's setup and cleanup
 packets are engine work.
 """
 from __future__ import annotations
 
 from dataclasses import dataclass
 
-from .gamestate import GameState
+from .gamestate import GameState, in_combat
 from .proto import decode, encode
 
 POWER_HISTORY = 19
-TAG_BACON_IN_COMBAT_PHASE, TAG_CARDTYPE, TAG_DEFENDING = 1522, 202, 36
+TAG_CARDTYPE, TAG_DEFENDING = 202, 36
 BLOCK_ATTACK, BLOCK_DEATHS = 1, 6  # HistoryBlock.Type
 CARDTYPE_GAME, CARDTYPE_PLAYER, CARDTYPE_ENCHANTMENT = 1, 2, 6
 ENGINE_CARDTYPES = {CARDTYPE_GAME, CARDTYPE_PLAYER, CARDTYPE_ENCHANTMENT}
@@ -82,8 +82,8 @@ def split(plan: list[tuple]) -> tuple[list[tuple], list[Block]]:
         ph = decode("PegasusGame.PowerHistory", body)
         entries = ph.get("List", [])
         ge = gs.entities.get(gs.game_entity_id or -1)
-        in_combat = ge is not None and ge.tags.get(TAG_BACON_IN_COMBAT_PHASE) == 1
-        units = _top_level_units(entries) if in_combat else []
+        fighting = ge is not None and in_combat(ge.tags)
+        units = _top_level_units(entries) if fighting else []
         if not any(u[2] is not None and u[2].get("Type") == BLOCK_ATTACK for u in units):
             gs.apply_power_history(ph)
             out.append((rel, ptype, body, seq))

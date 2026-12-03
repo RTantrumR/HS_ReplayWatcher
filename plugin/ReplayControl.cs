@@ -87,9 +87,9 @@ namespace HsPuzzleBridge
                     _pendingSteps = 0;
                 }
 
-                // The executed (not real-time) game-entity tag drops back to 0 only after every combat task has
-                // played, which is when the server may release the next shop.
-                int combatPhase = GameState.Get()?.GetGameEntity()?.GetTag(GAME_TAG.BACON_IN_COMBAT_PHASE) ?? 0;
+                // The executed (not real-time) fight ends only after every combat task has played, which is when the
+                // server may release the next shop (BgPhase: the Timewarped Tavern opening ends it too).
+                int combatPhase = BgPhase.InCombat() ? 1 : 0;
                 // Not while a jump's drain races the old queue through or a reset rebuilds: that ends the old fight,
                 // not the one the server holds now.
                 bool combatDone = _lastCombatPhase == 1 && combatPhase == 0 && !SeekDrain.Draining && !ReplaySpeed.Rewinding;

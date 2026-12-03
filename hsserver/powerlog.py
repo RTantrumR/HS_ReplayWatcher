@@ -30,7 +30,7 @@ import sys
 from dataclasses import dataclass, field
 from pathlib import Path
 
-from .gamestate import GameState
+from .gamestate import TAG_BACON_ALT_TAVERN_IN_PROGRESS, GameState
 from .proto import encode
 
 ENUMS_PATH = Path(__file__).with_name("enums.json")
@@ -285,6 +285,8 @@ class Parser:
         self._print: tuple[str, dict, int] | None = None
         # The PowerTaskList pass.
         self._ptl_phase = 0  # the executed BACON_IN_COMBAT_PHASE (TAG_CHANGEs, and a CREATE_GAME's game entity tags)
+        self._ptl_alt = 0  # the executed BACON_ALT_TAVERN_IN_PROGRESS, likewise: a fight is on only while it is 0
+        self._ptl_timewarped = False  # the Timewarped Tavern ended this BACON_IN_COMBAT_PHASE = 1 stretch's fight
         self._ptl_in_game_entity = False  # inside a PowerTaskList-pass CREATE_GAME's GameEntity tag lines
         # Open AllOptions awaiting the click that answered it: (id, option ids -> index, ms, option entity ids).
         self._open_options: tuple[dict, int] | None = None  # the last AllOptions not yet answered, and its time
@@ -294,6 +296,8 @@ class Parser:
         # The combat phase tag as the log may print it: by name, or by number for a client that had no name for it.
         self._phase_names = {str(TAG_BACON_IN_COMBAT_PHASE)} | {
             n for n, v in enums.enums["GAME_TAG"].items() if v == TAG_BACON_IN_COMBAT_PHASE}
+        self._alt_names = {str(TAG_BACON_ALT_TAVERN_IN_PROGRESS)} | {
+            n for n, v in enums.enums["GAME_TAG"].items() if v == TAG_BACON_ALT_TAVERN_IN_PROGRESS}
         self._file = ""
 
     def start_file(self, name: str) -> None:
@@ -303,7 +307,8 @@ class Parser:
         self._flush_print()
         self.game = None
         self.executed = GameState()
-        self._ptl_phase = 0
+        self._ptl_phase = self._ptl_alt = 0
+        self._ptl_timewarped = False
         self._open_options = None
         self._file = name
 
@@ -396,10 +401,10 @@ class Parser:
         self._infer_click(entries, ms)
         game.packets.append(Packet(ms, "S2C", POWER_HISTORY, {"List": entries}))
         ge = self.state.entities.get(game.game_entity)
-        in_combat = ge is not None and ge.tags.get(TAG_BACON_IN_COMBAT_PHASE) == 1
+        was_phase = ge is not None and ge.tags.get(TAG_BACON_IN_COMBAT_PHASE) == 1
         self.state.apply_power_history({"List": entries})
         ge = self.state.entities.get(game.game_entity)
-        if not in_combat and ge is not None and ge.tags.get(TAG_BACON_IN_COMBAT_PHASE) == 1:
+        if not was_phase and ge is not None and ge.tags.get(TAG_BACON_IN_COMBAT_PHASE) == 1:
             game.combat_starts.append(ms)
         game.end_ms = max(game.end_ms, ms)
         ge = self.state.entities.get(game.game_entity)
@@ -418,7 +423,8 @@ class Parser:
             self._answered = set()
             self.games.append(self.game)
             self.executed = GameState()
-            self._ptl_phase = 0
+            self._ptl_phase = self._ptl_alt = 0
+        self._ptl_timewarped = False
         game = self.game
         game.game_entity = cg["GameEntity"]["Id"]
         game.players = {p["Id"]: p["Entity"]["Id"] for p in cg["Players"]}
@@ -807,14 +813,16 @@ class Parser:
             if self._ptl_in_game_entity:
                 m = TAG_RE.match(s)
                 if m and m.group(1) in self._phase_names:
-                    self._ptl_phase = int(m.group(2))
+                    self._set_ptl(phase=int(m.group(2)))
+                elif m and m.group(1) in self._alt_names:
+                    self._set_ptl(alt=int(m.group(2)))
             return
         self._ptl_in_game_entity = s.startswith("GameEntity EntityID=")
         if s.startswith("BLOCK_START "):
             # Every block the client starts while in combat, nested ones too: the server takes the next note with
             # a block's type and source and skips the rest (ReplayData._match_block_notes), as with the recorder's.
             # A batched block (several sources) stands for one server block per source: a note for each.
-            if self._ptl_phase == 1:
+            if self._ptl_fighting():
                 m = BLOCK_START_RE.match(s)
                 if m:
                     btype, target = self.enums.block_type(m.group(1)), self._entity(m.group(5), line)
@@ -822,11 +830,28 @@ class Parser:
                         self._note(line.ms, f"block {btype} {self._entity(src, line)} {target}")
         elif s.startswith("TAG_CHANGE Entity=GameEntity "):
             m = TAG_CHANGE_RE.match(s)
-            if m and m.group(2) in self._phase_names:
-                phase = int(m.group(3))
-                if self._ptl_phase == 1 and phase == 0:
+            if m and (m.group(2) in self._phase_names or m.group(2) in self._alt_names):
+                was = self._ptl_fighting()
+                if m.group(2) in self._phase_names:
+                    self._set_ptl(phase=int(m.group(3)))
+                else:
+                    self._set_ptl(alt=int(m.group(3)))
+                if was and not self._ptl_fighting():
                     self._note(line.ms, "combat_done")
-                self._ptl_phase = phase
+
+    def _set_ptl(self, phase: int | None = None, alt: int | None = None) -> None:
+        if phase is not None and phase != self._ptl_phase:
+            self._ptl_phase, self._ptl_timewarped = phase, False
+        if alt is not None:
+            self._ptl_alt = alt
+        if self._ptl_phase == 1 and self._ptl_alt:
+            self._ptl_timewarped = True
+
+    def _ptl_fighting(self) -> bool:
+        """The executed state has a fight on (gamestate.in_combat): the Timewarped Tavern opening ends it, and the
+        shop closing (BACON_ALT_TAVERN_IN_PROGRESS -> 0 a moment before BACON_IN_COMBAT_PHASE -> 0) doesn't
+        reopen it."""
+        return self._ptl_phase == 1 and not self._ptl_alt and not self._ptl_timewarped
 
 
 def option_index(options: list[dict], source: int, target: int) -> int | None:

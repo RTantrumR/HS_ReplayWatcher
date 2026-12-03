@@ -46,7 +46,7 @@ from collections import Counter
 from dataclasses import dataclass
 from typing import TYPE_CHECKING
 
-from .gamestate import GameState
+from .gamestate import TAG_BACON_ALT_TAVERN_IN_PROGRESS, GameState
 from .labels import label_points
 from .packets import FrameReader, decode_raw, encode_varint_fields, frame, packet_name
 from .proto import decode, encode
@@ -109,7 +109,7 @@ BLOCK_TAIL_MS, BLOCK_TAIL_SHARE = 4000.0, 0.15
 @dataclass
 class CombatResume:
     """Bounds for resuming the shop after one combat (ms, recording time); see ReplayData._combat_resume_bounds."""
-    end: float  # BACON_IN_COMBAT_PHASE -> 0 was sent
+    end: float  # the fight's end was sent (BACON_IN_COMBAT_PHASE -> 0, or the Timewarped Tavern opening)
     earliest: float  # first prompt after the combat (shop options or a pick)
     latest: float  # just before the player's first action after the combat
     recorded: float | None  # the original client finished the combat here (recorder note), if known
@@ -204,14 +204,17 @@ class ReplayData:
         if self.gaps:
             log.info("%d reconnect(s): %s", len(self.gaps), ", ".join(
                 f"away {g.start / 1000:.1f}-{g.reconnect / 1000:.1f} s, back at {g.land / 1000:.1f} s" for g in self.gaps))
-        # Combats: BACON_IN_COMBAT_PHASE 1 -> 0 on the game entity. The server sends a whole combat in < 1 s;
-        # the client then animates it from its queue for many seconds.
+        # Combats: BACON_IN_COMBAT_PHASE 1 -> 0 on the game entity, or the Timewarped Tavern opening while it is 1
+        # (see gamestate.in_combat). The server sends a whole combat in < 1 s; the client then animates it from its queue
+        # for many seconds.
         self.combats: list[tuple[float, float]] = []
         self.combat_end_indices: dict[int, int] = {}  # plan packet carrying BACON_IN_COMBAT_PHASE -> 0 -> combat no.
         self.turn_changes: list[tuple[float, int]] = []  # (rel, TURN on the game entity): odd = shop, even = combat
         self.game_entity: int | None = None
         self.player_entities: dict[int, int] = {}  # PlayerId -> player entity id
         self.cut_combats: set[int] = set()  # combats a drop cut short (no end recorded): they end at the drop
+        # Combats the Timewarped Tavern ended (see gamestate.in_combat) -> when that shop closed (ms; inf if never)
+        self.timewarp_close: dict[int, float] = {}
         start = None
         for i in sorted(self.power):
             for e in self.power[i].get("List", []):
@@ -243,6 +246,16 @@ class ReplayData:
                         self.combat_end_indices[i] = len(self.combats)
                         self.combats.append((start, self.plan[i][0]))
                         start = None
+                elif tc.get("Tag") == TAG_BACON_ALT_TAVERN_IN_PROGRESS:
+                    if tc.get("Value") and start is not None:
+                        # The Timewarped Tavern opens right after the fight, at the shop turn, while the server keeps
+                        # BACON_IN_COMBAT_PHASE at 1 until that shop is over: the fight ends here (gamestate.in_combat).
+                        self.combat_end_indices[i] = len(self.combats)
+                        self.timewarp_close[len(self.combats)] = float("inf")
+                        self.combats.append((start, self.plan[i][0]))
+                        start = None
+                    elif not tc.get("Value") and self.timewarp_close.get(len(self.combats) - 1) == float("inf"):
+                        self.timewarp_close[len(self.combats) - 1] = self.plan[i][0]
         # A combat the game ended in (BACON_IN_COMBAT_PHASE never back to 0): not in self.combats, but its blocks
         # are points too (_block_points).
         self.open_combat: float | None = start
@@ -433,7 +446,10 @@ class ReplayData:
             drop = self.gap_start_after(end)
             earliest, latest = min(earliest, drop), min(latest, drop)
             latest = max(latest, earliest)
-            note = next((n for n in notes if end <= n < next_start), None)
+            # Recorders before the Timewarped Tavern fix wrote a Timewarped fight's note when that shop closed
+            # (BACON_IN_COMBAT_PHASE -> 0), not when the fight was shown: such a note says nothing here.
+            note_limit = min(next_start, self.timewarp_close.get(k, next_start))
+            note = next((n for n in notes if end <= n < note_limit), None)
             attacks = sum(1 for i in sorted(self.power) if start <= self.plan[i][0] <= end
                           for x in self.power[i].get("List", [])
                           if x.get("PowerStart", {}).get("Type") == HISTORY_ATTACK)
@@ -565,8 +581,8 @@ class ReplaySession:
         self.points = data.points
         self.speed = speed
         # Combat lock: after sending a combat's end, hold packets and clock until the client says it has
-        # finished animating that combat ("combatdone", sent by the plugin when the executed
-        # BACON_IN_COMBAT_PHASE on the game entity goes 1 -> 0).
+        # finished animating that combat ("combatdone", sent by the plugin when the executed fight ends on the game
+        # entity: BACON_IN_COMBAT_PHASE 1 -> 0, or the Timewarped Tavern opening; see gamestate.in_combat).
         self.combat_ends_sent = 0
         self.combat_ends_seen = 0
         self._combat_wait_started: float | None = None

@@ -95,7 +95,7 @@ namespace HsPuzzleBridge
             if (!InLocalGame) return;
             _moveAt = Time.unscaledTime;
             _idleSince = -1f;
-            if (walk > 0 && Speed < 1f && (GameState.Get()?.GetGameEntity()?.GetTag(GAME_TAG.BACON_IN_COMBAT_PHASE) ?? 0) == 1)
+            if (walk > 0 && Speed < 1f && BgPhase.InCombat())
             {
                 BlockWalk = _walkAssumed = walk;
                 MoveSettling = false;
@@ -176,7 +176,7 @@ namespace HsPuzzleBridge
             if (boost <= 1f || !InLocalGame || list == null || !list.IsStartOfBlock() || !OpenBlocks.IsTopLevel(list)
                 || list.IsSubSpellTaskList() || SeekDrain.Draining || Rewinding) return;
             var gs = GameState.Get();
-            if (gs == null || (gs.GetGameEntity()?.GetTag(GAME_TAG.BACON_IN_COMBAT_PHASE) ?? 0) == 1) return;
+            if (gs == null || BgPhase.InCombat(gs.GetGameEntity())) return;
             var start = list.GetBlockStart();
             var source = start?.Entities != null && start.Entities.Count > 0 ? gs.GetEntity(start.Entities[0]) : null;
             if (source == null) return;
@@ -222,7 +222,7 @@ namespace HsPuzzleBridge
             if (MoveSettling || BlockWalk > 0 || SeekDrain.Draining || Rewinding) return false;
             if (ReplayControl.PendingMs >= 0f && !ReplayControl.PastPickSent) return false;
             if (!OpenBlocks.IsTopLevel(next) || !next.IsOrigin() || next.IsSubSpellTaskList()) return false;
-            if ((GameState.Get()?.GetGameEntity()?.GetTag(GAME_TAG.BACON_IN_COMBAT_PHASE) ?? 0) == 1)
+            if (BgPhase.InCombat())
             {
                 var start = next.IsStartOfBlock() ? next.GetBlockStart() : null;
                 if (start == null || !IsVisibleBlock(start)) return false;

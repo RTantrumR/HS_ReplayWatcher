@@ -150,7 +150,7 @@ namespace HsPuzzleBridge
             try
             {
                 var bacon = gs.GetGameEntity() as TB_BaconShop;
-                if (bacon != null && gs.GetGameEntity().GetTag(GAME_TAG.BACON_IN_COMBAT_PHASE) == 1 && !bacon.IsBattlePhase())
+                if (bacon != null && BgPhase.InCombat(gs.GetGameEntity()) && !bacon.IsBattlePhase())
                 {
                     Traverse.Create(bacon).Field("m_gamePhase").SetValue(2);
                     Plugin.Log.LogInfo("After rewind: in a combat, the BG phase set to combat");
