@@ -253,6 +253,7 @@ namespace HsPuzzleBridge
         private static class NoStuckReconnect
         {
             private const float StuckSeconds = 25f; // the stock limit (a setup saying 0 would reconnect at once)
+            private const float DeadEndSeconds = 1f; // blocked this long: look for spells that can never finish
 
             private static bool Prefix(GameState __instance, ref bool __result)
             {
@@ -260,12 +261,13 @@ namespace HsPuzzleBridge
                 var t = Traverse.Create(__instance);
                 // Called every frame the client is blocked; the stock method's own threshold comes first.
                 float stuckFor = t.Field("m_reconnectIfStuckTimer").GetValue<float>();
+                var spells = t.Field("m_serverBlockingSpells").GetValue<List<Spell>>();
+                if (stuckFor >= DeadEndSeconds && spells != null && spells.Count > 0) ReleaseDeadEnds(spells);
                 uint limit = 0;
                 try { limit = GameMgr.Get()?.GetGameSetup()?.DisconnectWhenStuckSeconds ?? 0u; } catch { }
                 if (stuckFor < Mathf.Max(limit, StuckSeconds)) { __result = false; return false; }
                 string cause = "?";
                 try { cause = t.Method("BuildServerBlockingCausesString").GetValue<string>(); } catch { }
-                var spells = t.Field("m_serverBlockingSpells").GetValue<List<Spell>>();
                 var controllers = t.Field("m_serverBlockingSpellControllers").GetValue<List<SpellController>>();
                 Plugin.Log.LogWarning($"Replay: the client was stuck for {stuckFor:0} s on {spells?.Count} spell(s), {controllers?.Count} controller(s) and " +
                                       $"would reconnect; dropped instead. Cause: {cause}");
@@ -274,6 +276,41 @@ namespace HsPuzzleBridge
                 t.Field("m_reconnectIfStuckTimer").SetValue(0f);
                 __result = false;
                 return false;
+            }
+
+            /// <summary>
+            /// A blocking spell that is IDLE with every PlayMaker FSM of its own in a state without actions or
+            /// transitions can't finish by itself; only a DEATH from the game would end it. Seen: Bob's Timewarped
+            /// lock bauble (Card_Play_Hero_Timewarp_Tavern_Icon) after a jump into a fight. The snapshot builds Bob
+            /// straight into SETASIDE, so when he comes back after the fight the bauble's DEATH (DeactivateBaubles)
+            /// reaches an FSM that isn't running yet; it then runs from the top, Birth -> Idle -> END, and stays
+            /// registered as blocking until Bob leaves play at the next fight. In a live game the bauble was showing
+            /// and its DeathState finishes it. Releasing it from the blocking list only: a later DEATH still finishes it.
+            /// </summary>
+            private static void ReleaseDeadEnds(List<Spell> spells)
+            {
+                for (int i = spells.Count - 1; i >= 0; i--)
+                {
+                    var s = spells[i];
+                    if (s == null || s.GetActiveState() != SpellStateType.IDLE) continue;
+                    bool any = false, allDead = true;
+                    foreach (var c in s.GetComponents<Component>())
+                    {
+                        if (c == null || c.GetType().Name != "PlayMakerFSM") continue;
+                        any = true;
+                        try
+                        {
+                            var state = Traverse.Create(c).Property("Fsm").Property("ActiveState");
+                            var actions = state.Property("Actions").GetValue<object[]>();
+                            var transitions = state.Property("Transitions").GetValue<object[]>();
+                            if (state.GetValue() == null || (actions?.Length ?? 0) > 0 || (transitions?.Length ?? 0) > 0) allDead = false;
+                        }
+                        catch { allDead = false; }
+                    }
+                    if (!any || !allDead) continue;
+                    spells.RemoveAt(i);
+                    Plugin.Log.LogInfo($"Replay: released {s.name} (idle, its FSM at a dead end) from blocking the queue");
+                }
             }
         }
 
