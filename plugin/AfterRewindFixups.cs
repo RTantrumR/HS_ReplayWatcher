@@ -197,6 +197,20 @@ namespace HsPuzzleBridge
             }
             catch (System.Exception e) { Plugin.Log.LogWarning("Name banner refresh after rewind: " + e.Message); }
 
+            // A jump into the Timewarped Tavern opens that shop before this runs, and the refresh above put Bob's
+            // name back over its bartender's (StartShopChoices names the banner through the BG script's override).
+            try
+            {
+                var shop = ChoiceCardMgr.Get()?.GetBattlegroundsShopChoice();
+                var bartender = shop != null && shop.IsShopChoiceActive() ? shop.GetBartenderActor() : null;
+                if (bartender != null && gs.GetGameEntity() is TB_BaconShop shopScript)
+                {
+                    shopScript.SetOverrideBartenderName(bartender.GetEntityDef().GetName());
+                    shopScript.UpdateNameDisplay();
+                }
+            }
+            catch (System.Exception e) { Plugin.Log.LogWarning("Timewarped bartender name after rewind: " + e.Message); }
+
             try { FinishTurnStart(gs); }
             catch (System.Exception e) { Plugin.Log.LogWarning("Turn start after rewind: " + e.Message); }
 
