@@ -152,6 +152,27 @@ namespace HsPuzzleBridge
         private static void DropOldChoices(GameState gs)
         {
             var choices = ChoiceCardMgr.Get();
+            if (choices != null)
+            {
+                // A choice still waiting for its task list (WaitThenStartChoices) holds its own state: CancelChoices
+                // clears the map but the coroutine still opens it once the drain runs that list (seen: the
+                // Timewarped Tavern opened over a snapshot from before it). The client's own game-state swap stops
+                // them all the same way. And the Timewarped shop (BattlegroundsShopChoice: bartender, vignette,
+                // greyed board) ends only on ShopChoiceEnded, so it is ended here: the snapshot resends the choice
+                // if the target is inside that shop.
+                try { choices.StopAllCoroutines(); }
+                catch (System.Exception e) { Plugin.Log.LogWarning("Jump snapshot: could not stop the choice coroutines: " + e.Message); }
+                var shop = choices.GetBattlegroundsShopChoice();
+                if (shop != null && shop.IsShopChoiceActive())
+                {
+                    try
+                    {
+                        shop.EndShopChoice();
+                        Plugin.Log.LogInfo("Jump snapshot: closed the Timewarped Tavern of the old timeline");
+                    }
+                    catch (System.Exception e) { Plugin.Log.LogWarning("Jump snapshot: could not close the Timewarped Tavern: " + e.Message); }
+                }
+            }
             if (choices != null && choices.HasChoices())
             {
                 try
