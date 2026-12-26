@@ -338,8 +338,9 @@ class ReplayData:
             lead = min(BLOCK_LEAD_MS, BLOCK_LEAD_SHARE * span)
             tail = min(BLOCK_TAIL_MS, BLOCK_TAIL_SHARE * span)
             step = (span - lead - tail) / len(mine)
-            recorded = self._match_block_notes(mine, [x for x in notes if start <= x[0] < stop])
-            if recorded and recorded[-1] >= stop:
+            until = end if k is None else stop  # the last combat's stop is an estimate: its notes may run past it
+            recorded = self._match_block_notes(mine, [x for x in notes if start <= x[0] < until])
+            if recorded and recorded[-1] >= until:
                 recorded = None
             for n, j in enumerate(mine):
                 b = self.blocks[j]
