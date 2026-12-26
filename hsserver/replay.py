@@ -1253,7 +1253,6 @@ async def serve(library: "Library", host: str, port: int, speed: float, quiet_ty
     server = await asyncio.start_server(on_client, host, port)
     log.info("replay server for %s listening on %s:%d (control udp %d)",
              library.current_id or library.folder, host, port, control_port)
-    await library.rescan()
     try:
         async with server:
             await server.serve_forever()

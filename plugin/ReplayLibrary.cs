@@ -50,7 +50,7 @@ namespace HsPuzzleBridge
             public string Keywords = ""; // one letter each: T aunt, D ivine shield, W indfury, R eborn, S tealth, P oisonous, V enomous
         }
 
-        private const float PollSeconds = 0.3f, LoadWaitSeconds = 30f;
+        private const float PollSeconds = 0.1f, LoadWaitSeconds = 30f;
         private const string RowsFile = ".catalog.txt";
         private const int BgSoloMission = 3459; // BaconDisplay.PlayButtonRelease's solo FindGame
 

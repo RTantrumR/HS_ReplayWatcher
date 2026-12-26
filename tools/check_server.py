@@ -182,6 +182,23 @@ def check_locked(rec: Path, tmp: Path) -> list[str]:
     return problems
 
 
+def check_scan(rec: Path, tmp: Path) -> list[str]:
+    """A Watch doesn't scan the folder (the page does), and the server's catalog is still there when asked for."""
+    shutil.copy2(rec, tmp)
+    problems = []
+    with Server(tmp) as s:
+        s.watch(game_id(rec))
+        time.sleep(2)
+        extra = sorted(p.name for p in tmp.iterdir() if p.name != rec.name)
+        if extra:
+            problems.append(f"the server wrote {extra}")
+        s.ask("catalog 0")
+        time.sleep(3)
+        if "total=1;" not in (answer := s.ask("catalog 0")):
+            problems.append(f"catalog: {answer[:80]!r}")
+    return problems
+
+
 def main() -> int:
     ap = argparse.ArgumentParser(description=__doc__, formatter_class=argparse.RawDescriptionHelpFormatter)
     ap.add_argument("recording", type=Path)
