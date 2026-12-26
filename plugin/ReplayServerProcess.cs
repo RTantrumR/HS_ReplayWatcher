@@ -1,9 +1,12 @@
 using System;
 using System.Collections.Generic;
+using System.ComponentModel;
 using System.Diagnostics;
 using System.IO;
+using System.Linq;
 using System.Net;
 using System.Net.Sockets;
+using System.Threading.Tasks;
 using BepInEx;
 
 namespace HsPuzzleBridge
@@ -22,6 +25,7 @@ namespace HsPuzzleBridge
     {
         private static Process _process;
         private static StreamWriter _log;
+        private static string _startError; // why the last start failed
         private static bool _sceneHooked;
 
         public static bool Running => _process != null && !_process.HasExited;
@@ -133,10 +137,13 @@ namespace HsPuzzleBridge
         public static void EnsureRunning()
         {
             HookScenes();
+            _startError = null;
             if (Running) return;
             if (PortInUse(Plugin.LocalServerPort.Value))
             {
                 Plugin.Log.LogInfo($"Replay server: port {Plugin.LocalServerPort.Value} already in use, using that server");
+                _process?.Dispose(); // one of ours that ended before
+                _process = null;
                 return;
             }
             string dir = Plugin.Server;
@@ -158,7 +165,7 @@ namespace HsPuzzleBridge
             try
             {
                 CloseLog(); // a server that ended by itself left it open
-                _log = new StreamWriter(Path.Combine(Paths.BepInExRootPath, "replay_server.log"), false) { AutoFlush = true };
+                _log = new StreamWriter(LogPath, false) { AutoFlush = true };
                 _process = new Process { StartInfo = info, EnableRaisingEvents = true };
                 _process.OutputDataReceived += (_, e) => WriteLog(e.Data);
                 _process.ErrorDataReceived += (_, e) => WriteLog(e.Data);
@@ -171,9 +178,31 @@ namespace HsPuzzleBridge
             catch (Exception e)
             {
                 Plugin.Log.LogError($"Replay server failed to start ({info.FileName}): {e.Message}");
+                // Windows' own text alone: Mono puts the whole command line before it, and a buffer of zeros behind it.
+                string text = e is Win32Exception w ? new Win32Exception(w.NativeErrorCode).Message.Split('\r', '\0')[0] : e.Message;
+                _startError = Path.GetFileName(info.FileName) + ": " + text;
                 _process = null;
                 CloseLog();
             }
+        }
+
+        private static string LogPath => Path.Combine(Paths.BepInExRootPath, "replay_server.log");
+
+        /// <summary>Why the server we started isn't there (it couldn't start, or has ended), for the player; null while it
+        /// runs, and for a server started by hand. The log gets the exit code and the server's last messages.</summary>
+        public static string WhyGone()
+        {
+            if (_startError != null || _process == null || !_process.HasExited) return _startError;
+            var ended = _process;
+            // Its last messages may still be on the way. Not longer: a process it started itself could keep the pipes open.
+            Task.Run(() => ended.WaitForExit()).Wait(500);
+            CloseLog();
+            string[] lines = new string[0];
+            try { lines = File.ReadAllLines(LogPath); }
+            catch (Exception e) { Plugin.Log.LogWarning("Replay server log: " + e.Message); }
+            Plugin.Log.LogError($"Replay server ended by itself: {ended.StartInfo.FileName} exited with code {ended.ExitCode} (0x{ended.ExitCode:X8})" +
+                                (lines.Length > 0 ? ", its last messages:\n" + string.Join("\n", lines.Skip(lines.Length - 15)) : ", without a message"));
+            return $"{Path.GetFileName(ended.StartInfo.FileName)}: exit code {ended.ExitCode}";
         }
 
         public static void Stop(string why)

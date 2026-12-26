@@ -404,7 +404,14 @@ namespace HsPuzzleBridge
             }
             if (_watchId != null && now >= _nextPoll)
             {
-                if (now - _watchStartedAt > LoadWaitSeconds)
+                string gone = ReplayServerProcess.WhyGone();
+                if (gone != null)
+                {
+                    _watchId = null;
+                    Fail("library.failed", gone);
+                    ReplayServerProcess.Stop("it had ended");
+                }
+                else if (now - _watchStartedAt > LoadWaitSeconds)
                 {
                     _watchId = null;
                     Fail("library.tooLong");
