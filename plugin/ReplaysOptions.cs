@@ -19,7 +19,7 @@ namespace HsPuzzleBridge
     ///   move along), one row above "Don't ask when removing" (Library.NoAskRemove), and, only while that is on, "Don't
     ///   ask when deleting" (Library.NoAskDelete; its tooltip says what it covers). Unticking the first unticks the second.
     ///   Under them the highlight key (ReplaysOptions.Key.cs).
-    /// - Buttons: Open folder (the saved and imported games' folder, in Explorer) and Done. A click outside closes it.
+    /// - Buttons: Open folder (the saved and imported games' folder, in Explorer) and Done. A click outside or Esc closes it.
     /// </summary>
     internal static partial class ReplaysOptions
     {

@@ -29,6 +29,7 @@ namespace HsPuzzleBridge
         /// <summary>Per frame.</summary>
         public static void Update()
         {
+            WatchEsc();
             if (_lastPress != KeyCode.None)
             {
                 if (Input.GetKey(_lastPress) || Input.GetKeyUp(_lastPress)) _quietUntil = Time.frameCount + 1;
