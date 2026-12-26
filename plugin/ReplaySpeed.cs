@@ -341,8 +341,9 @@ namespace HsPuzzleBridge
     /// <summary>
     /// The blocks the server's stream leaves open across packets (a combat's end opens a TRIGGER and a POWER that
     /// later shop packets close; the processor keeps them on m_previousStack): every block of the packets after
-    /// them is parsed as their child, though it is an event of its own. A list counts as top-level when its parent
-    /// is none or one of those.
+    /// them is parsed as their child, though it is an event of its own. So is the first block of a packet that starts
+    /// with changes outside any block: those are its parent. A list counts as top-level when its parent is none, one of
+    /// those blocks, or no block at all.
     /// Collected in real games too, for the recorder (<see cref="CombatBlockNote"/>). Only the ids of the open blocks'
     /// first lists are kept, so a finished game's lists aren't kept alive: each game has a processor of its own, which
     /// numbers its lists from 1, and the ids of the one before are dropped at the new one's first packet.
@@ -356,7 +357,7 @@ namespace HsPuzzleBridge
         public static bool IsTopLevel(PowerTaskList list)
         {
             var parent = list.GetParent();
-            return parent == null || Ambient.Contains(parent.GetId());
+            return parent == null || !parent.IsStartOfBlock() || Ambient.Contains(parent.GetId());
         }
 
         private static void Postfix(PowerProcessor __instance, Stack<PowerTaskList> ___m_previousStack)
