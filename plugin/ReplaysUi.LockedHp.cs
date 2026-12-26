@@ -1,4 +1,5 @@
 using System;
+using System.Collections.Generic;
 using Hearthstone.DataModels;
 using Hearthstone.UI;
 using UnityEngine;
@@ -16,6 +17,9 @@ namespace HsPuzzleBridge
         private static GameObject _lockTemplate; // a parked, inactive copy of a trinket actor's LockIcon
         private static Quaternion _lockRotation; // the source lock's turn on the page
         private static float _lockSearchAt;
+        // Refilled at every search (one a frame for each locked icon on the page), so that none makes garbage.
+        private static readonly List<Renderer> IconArt = new List<Renderer>();
+        private static readonly List<Actor> SlotActors = new List<Actor>();
 
         /// <summary>The hero's own hero power, as the row's icon model, or null.</summary>
         private static CardDataModel HeroOwnPower(string hero)
@@ -64,7 +68,8 @@ namespace HsPuzzleBridge
             var actor = OwnActor(p, p.HeroPower);
             if (actor == null) return;
             Bounds? found = null;
-            foreach (var r in actor.GetComponentsInChildren<Renderer>())
+            actor.GetComponentsInChildren(false, IconArt);
+            foreach (var r in IconArt)
             {
                 if (!r.enabled || r.transform.IsChildOf(p.HpLock)) continue;
                 if (found == null) found = r.bounds;
@@ -84,7 +89,8 @@ namespace HsPuzzleBridge
         /// <summary>The slot's own card actor (not the second hero power slot's, which sits inside the first).</summary>
         private static Actor OwnActor(RowParts p, Transform slot)
         {
-            foreach (var a in slot.GetComponentsInChildren<Actor>(true))
+            slot.GetComponentsInChildren(true, SlotActors);
+            foreach (var a in SlotActors)
                 if (OwnPart(p, slot, a.transform)) return a;
             return null;
         }

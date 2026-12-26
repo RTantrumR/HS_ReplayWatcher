@@ -137,10 +137,13 @@ namespace HsPuzzleBridge
             return top;
         }
 
+        private static readonly System.Func<UIBScrollable, Camera> ScrollCamera =
+            AccessTools.MethodDelegate<System.Func<UIBScrollable, Camera>>(AccessTools.Method(typeof(UIBScrollable), "GetScrollCamera"));
+
         private static bool TopOnScreen(UIBScrollable s, out Camera camera)
         {
             camera = null;
-            try { camera = Traverse.Create(s).Method("GetScrollCamera").GetValue<Camera>(); } catch { }
+            try { camera = ScrollCamera(s); } catch { }
             if (camera == null) return true; // nothing to test against: treat as resting
             var box = s.m_ScrollBounds;
             var centre = box.transform.TransformPoint(box.center);

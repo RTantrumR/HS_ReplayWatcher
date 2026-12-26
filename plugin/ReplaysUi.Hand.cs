@@ -267,11 +267,16 @@ namespace HsPuzzleBridge
                     if (hand.Open) opening = p;
                 }
                 if (!moved || !set.Shown) continue;
-                foreach (var p in set.Parts) if (p.Row != null) p.Row.localPosition = RowPosition(set, p.Index, l);
-                var first = set.Parts.Find(q => q.Index == 0);
-                if (first != null) KeepScroll(() => UpdateExtent(first, l));
+                MoveRows(set, l);
             }
             if (opening != null) RevealHand(opening, l);
+        }
+
+        private static void MoveRows(RowSet set, Layout l)
+        {
+            foreach (var p in set.Parts) if (p.Row != null) p.Row.localPosition = RowPosition(set, p.Index, l);
+            var first = set.Parts.Find(q => q.Index == 0);
+            if (first != null) KeepScroll(() => UpdateExtent(first, l));
         }
 
         /// <summary>The page's scroll length changed by `change`: the list kept where it was on screen (the scrollable

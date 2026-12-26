@@ -252,8 +252,10 @@ namespace HsPuzzleBridge
                 SyncHpQuestCards(p);
                 HoldPlaces(p, Layout.Current);
                 UpdateHand(p);
-                foreach (var t in new[] { p.Name, p.PlaceText, p.Date, p.Length })
-                    if (t?.Plate != null && t.T != null && t.Plate.layer != t.T.gameObject.layer) t.Plate.layer = t.T.gameObject.layer;
+                SyncPlateLayer(p.Name);
+                SyncPlateLayer(p.PlaceText);
+                SyncPlateLayer(p.Date);
+                SyncPlateLayer(p.Length);
                 RevealSettled(p);
             }
             bool built = false;
@@ -268,6 +270,11 @@ namespace HsPuzzleBridge
             if (!built) BuildNextRow();
             foreach (var set in Sets) busy |= set.Loading > 0; // a loading row comes on by itself
             _settled = !busy;
+        }
+
+        private static void SyncPlateLayer(RowText t)
+        {
+            if (t?.Plate != null && t.T != null && t.Plate.layer != t.T.gameObject.layer) t.Plate.layer = t.T.gameObject.layer;
         }
 
         private static bool _settled; // the last pass came after the page's close slide, every row was off and none was loading
@@ -480,7 +487,10 @@ namespace HsPuzzleBridge
             public readonly List<Transform> TrinketSlots = new List<Transform>();
             // Each icon and its hover card.
             public readonly List<KeyValuePair<Transform, Transform>> BigCards = new List<KeyValuePair<Transform, Transform>>();
+            public readonly List<TokyoDriftOnActivate> Drifts = new List<TokyoDriftOnActivate>(); // each hover card's grow-in animation
             public readonly List<Transform> MinionBigCards = new List<Transform>(); // the board's own hover cards
+            public readonly List<Transform> SpareSlots = new List<Transform>(); // the board's slots past its minions (HoldPlaces)
+            public int BoardChildren = -1; // how many children the board had when they were found
             public Tile9Mesh Tile;
             public Material BgMaterial;
             public Color BgDefault;
@@ -542,10 +552,36 @@ namespace HsPuzzleBridge
 
         private static readonly RowSet[] Sets = ReplayLibrary.Views.Select(v => new RowSet(v)).ToArray();
         private static RowSet _shownSet;
-        private static RowSet Current => Sets.First(s => s.View == ReplayLibrary.Current);
+        private static RowSet Current
+        {
+            get
+            {
+                foreach (var set in Sets) if (set.View == ReplayLibrary.Current) return set;
+                return null; // never: every view has its set
+            }
+        }
         /// <summary>The rows on the page (the drag editor, the hearts' clicks).</summary>
         private static List<RowParts> Parts => Current.Parts;
-        private static IEnumerable<RowParts> AllParts => Sets.SelectMany(s => s.Parts);
+        private static EveryRow AllParts => default;
+
+        /// <summary>Goes through the rows of every view, making no garbage (this runs several times a frame).</summary>
+        private struct EveryRow
+        {
+            private int _set, _next;
+            public RowParts Current { get; private set; }
+            public EveryRow GetEnumerator() => this;
+            public bool MoveNext()
+            {
+                for (; _set < Sets.Length; _set++, _next = 0)
+                    if (_next < Sets[_set].Parts.Count)
+                    {
+                        Current = Sets[_set].Parts[_next++];
+                        return true;
+                    }
+                return false;
+            }
+        }
+
         private static Vector3 _down = Vector3.back;
         private static readonly Vector3 ParkOffset = new Vector3(400f, 0f, 0f); // the parked views' rows, beside the page
 
@@ -636,8 +672,9 @@ namespace HsPuzzleBridge
             if (!_pageShown) return;
             var set = Current;
             if (set.Queue.Count == 0 && set.Loading == 0)
-                set = Sets.FirstOrDefault(s => s.Queue.Count > 0 || s.Loading > 0);
-            if (set == null || set.Queue.Count == 0 || set.Loading > 0) return;
+                foreach (var s in Sets)
+                    if (s.Queue.Count > 0 || s.Loading > 0) { set = s; break; }
+            if (set.Queue.Count == 0 || set.Loading > 0) return;
             // Spaced out, and only after a smooth frame (or when it has waited long enough: below ~40 fps no frame
             // is smooth), so the page keeps its frame rate while the rest load.
             float now = Time.realtimeSinceStartup;
@@ -1027,6 +1064,7 @@ namespace HsPuzzleBridge
             if (shown != null) shown.HideManaGemVisibility = false;
             BindCard(template, big, card);
             parts.BigCards.Add(new KeyValuePair<Transform, Transform>(icon, big));
+            parts.Drifts.Add(big.GetComponent<TokyoDriftOnActivate>());
         }
 
         private static void BindCard(WidgetTemplate template, Transform slot, CardDataModel card)
@@ -1239,12 +1277,18 @@ namespace HsPuzzleBridge
             Place(p.Trinket2, l.TrinketX + l.TrinketGap, l.TrinketZ, Vector3.one * l.TrinketScale);
             Place(p.Minions, l.MinionX, l.MinionZ, Vector3.one * l.MinionScale);
             if (p.Minions == null) return;
-            for (int i = 0; i < p.Minions.childCount; i++)
+            if (p.Minions.childCount != p.BoardChildren)
             {
-                var slot = p.Minions.GetChild(i);
-                if (!slot.name.StartsWith("Minion") || !int.TryParse(slot.name.Substring(6), out int n)) continue;
-                if (n > p.MinionCount && slot.localScale != Vector3.zero) slot.localScale = Vector3.zero;
+                p.BoardChildren = p.Minions.childCount;
+                p.SpareSlots.Clear();
+                foreach (Transform slot in p.Minions)
+                {
+                    string name = slot.name;
+                    if (name.StartsWith("Minion") && int.TryParse(name.Substring(6), out int n) && n > p.MinionCount) p.SpareSlots.Add(slot);
+                }
             }
+            foreach (var slot in p.SpareSlots)
+                if (slot.localScale != Vector3.zero) slot.localScale = Vector3.zero;
         }
 
         /// <summary>Each hover card beside its own icon (Layout.CardX/CardZ from the icon's centre), or all at one
@@ -1269,11 +1313,15 @@ namespace HsPuzzleBridge
                     : p.Root.InverseTransformPoint(icon.position) + new Vector3(l.CardX, 0f, l.CardZ);
                 if (big == p.HpBig && p.HpQuestIds.Count > 0) at.x += l.HpQuestShift; // its quest cards fit the page
                 at.y = l.CardY;
-                big.position = p.Root.TransformPoint(at);
-                var drift = big.GetComponent<TokyoDriftOnActivate>();
-                if (drift != null) Traverse.Create(drift).Field("m_originalLocalPosition").SetValue(big.localPosition);
+                var to = p.Root.TransformPoint(at);
+                if ((big.position - to).sqrMagnitude > 1e-6f) big.position = to; // a hundredth of a pixel
+                if (p.Drifts[i] != null) DriftHome(p.Drifts[i]) = big.localPosition;
             }
         }
+
+        /// <summary>The place the animation puts its card back at when it hides.</summary>
+        private static readonly AccessTools.FieldRef<TokyoDriftOnActivate, Vector3> DriftHome =
+            AccessTools.FieldRefAccess<TokyoDriftOnActivate, Vector3>("m_originalLocalPosition");
 
         // A card's world scale per row unit of its height on the page (a hand card 27 units tall measured 6.741,
         // 2026-10-19; every hover card is the same card mesh: 51 px per unit of world scale for all of them).

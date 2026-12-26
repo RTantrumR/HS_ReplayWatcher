@@ -33,6 +33,7 @@ namespace HsPuzzleBridge
         private static Transform _bug, _backButton;
         private static Material _bugMaterial;
         private static bool _bugLogged;
+        private static readonly List<Renderer> BackArt = new List<Renderer>(); // the Back button's, found again every frame
 
         /// <summary>The page's bug button: the bug glyph as a flat mesh beside the Back button, clicked through the
         /// game's own input (a PegUIElement on its collider).</summary>
@@ -64,7 +65,8 @@ namespace HsPuzzleBridge
         {
             if (_bug == null || _backButton == null) return;
             Bounds? found = null;
-            foreach (var r in _backButton.GetComponentsInChildren<Renderer>())
+            _backButton.GetComponentsInChildren(false, BackArt);
+            foreach (var r in BackArt)
             {
                 if (!r.enabled || !r.gameObject.activeInHierarchy) continue;
                 if (found == null) found = r.bounds;
