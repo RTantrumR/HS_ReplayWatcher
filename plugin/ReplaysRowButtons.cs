@@ -34,6 +34,7 @@ namespace HsPuzzleBridge
                 p.Share = RowGlyph(p, "ShareButton", _shareMesh, _shareHover, () => ReplayShare.Share(view, id));
             }
             PlaceRowGlyph(p, p.Share, l.ShareX, l.ShareZ, l.ShareScale);
+            PlaceHighlights(p, l);
             if (p.Set.View == ReplayLibrary.Imported)
             {
                 if (p.Trash == null)

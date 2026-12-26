@@ -295,6 +295,10 @@ namespace HsPuzzleBridge
             public float TrashScale = 1.8f; // an imported game's remove button, at the star's spot: its size (its lid as wide as the star's badge)
             public float ShareX = 39.1f, ShareZ = -1.4f, ShareScale = 1.8f; // the share button
             public float PlaceX = 34f, PlaceZ = -2f, PlaceScale = 0.84f, PlaceTextLift = 0.6f; // the text above its tab's centre
+            // How many turns the player highlighted (ReplaysUi.Highlights.cs), before the length in its band: the star's centre
+            // and width, the count's size and colour ("" = as the name).
+            public float HighlightX = 43.3f, HighlightZ = -2.15f, HighlightScale = 2.2f, HighlightCountScale = 0.75f;
+            public string HighlightCountColor = "";
             public float DateX = 60.95f, DateZ = -2.15f, DateScale = 0.76f;
             public float LengthX = 50.2f, LengthZ = -2.15f, LengthScale = 0.76f;
             public float MinionX = 26.35f, MinionZ = -3.9f, MinionScale = 0.82f;
@@ -474,6 +478,8 @@ namespace HsPuzzleBridge
             public int HpQuestGoal; // the quest's goal, the {0} of its text (0: unknown)
             public readonly List<List<KeyValuePair<int, int>>> HpQuestTags = new List<List<KeyValuePair<int, int>>>(); // theirs at the end
             public readonly List<Transform> HpQuestCards = new List<Transform>(); // their cards beside it (made when first shown)
+            public Transform Highlights, HighlightStar; // the highlighted turns' icon and the star in it (ReplaysUi.Highlights.cs); null: none
+            public RowText HighlightCount;
             public HandParts Hand; // the final hand's icon and cards (ReplaysUi.Hand.cs); null: an empty hand
         }
 
@@ -977,6 +983,7 @@ namespace HsPuzzleBridge
                 foreach (var t in new[] { parts.PlaceText, parts.Date, parts.Length }) Fit.Label(t.Text);
             }
             SetUpHand(parts, entry, heroName);
+            SetUpHighlights(parts, entry.Highlights, heroName);
 
             parts.Watch = AddWatchButton(row, root, entry.Id);
             set.Parts.Add(parts);

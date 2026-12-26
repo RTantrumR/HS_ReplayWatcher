@@ -121,20 +121,23 @@ namespace HsPuzzleBridge
                 back.localPosition = new Vector3(i == 0 ? -l.HandScale * 0.12f : l.HandScale * 0.12f, i * 0.05f, 0f);
                 i++;
             }
-            if (hand.Count?.T != null)
-            {
-                var t = hand.Count;
-                t.T.localScale = Vector3.one * l.HandCountScale;
-                t.Text.Anchor = UberText.AnchorOptions.Middle;
-                t.Text.Alignment = UberText.AlignmentOptions.Center;
-                t.Text.Width = l.HandScale / Mathf.Max(0.01f, l.HandCountScale);
-                t.Text.TextColor = ParseColor(l.HandCountColor, t.Default);
-                t.T.localPosition = new Vector3(0f, 0.5f, 0f);
-                // A widget's text draws at the centre of its widget rect, not at its transform (see Text).
-                var centre = HarmonyLib.Traverse.Create(t.Text).Method("GetTextCenter").GetValue<Vector3>();
-                var off = hand.Icon.InverseTransformVector(t.T.TransformVector(centre));
-                t.T.localPosition = new Vector3(-off.x, 0.5f, -off.z);
-            }
+            PlaceCount(hand.Count, hand.Icon, l.HandScale, l.HandCountScale, l.HandCountColor);
+        }
+
+        /// <summary>A count on the middle of its icon (whose child it is), on a box as wide as the icon.</summary>
+        private static void PlaceCount(RowText t, Transform icon, float width, float scale, string color)
+        {
+            if (t?.T == null) return;
+            t.T.localScale = Vector3.one * scale;
+            t.Text.Anchor = UberText.AnchorOptions.Middle;
+            t.Text.Alignment = UberText.AlignmentOptions.Center;
+            t.Text.Width = width / Mathf.Max(0.01f, scale);
+            t.Text.TextColor = ParseColor(color, t.Default);
+            t.T.localPosition = new Vector3(0f, 0.5f, 0f);
+            // A widget's text draws at the centre of its widget rect, not at its transform (see Text).
+            var centre = HarmonyLib.Traverse.Create(t.Text).Method("GetTextCenter").GetValue<Vector3>();
+            var off = icon.InverseTransformVector(t.T.TransformVector(centre));
+            t.T.localPosition = new Vector3(-off.x, 0.5f, -off.z);
         }
 
         /// <summary>Scale t so its card (the actor's card mesh, not its shadow) is `height` row units tall.</summary>

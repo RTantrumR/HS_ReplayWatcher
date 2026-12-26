@@ -38,6 +38,7 @@ namespace HsPuzzleBridge
             new DragTarget { Tab = "Star", X = "StarX", Z = "StarZ", Size = "StarScale", Objects = p => new[] { p.Heart } },
             new DragTarget { Tab = "Trash", X = "StarX", Z = "StarZ", Size = "TrashScale", Objects = p => new[] { p.Trash } }, // the star's spot
             new DragTarget { Tab = "Share", X = "ShareX", Z = "ShareZ", Size = "ShareScale", Objects = p => new[] { p.Share } },
+            new DragTarget { Tab = "Highlights", X = "HighlightX", Z = "HighlightZ", Size = "HighlightScale", Objects = p => new[] { p.Highlights } },
             new DragTarget { Tab = "Hand", X = "HandX", Z = "HandZ", Size = "HandScale", Objects = p => new[] { p.Hand?.Icon } },
         };
 

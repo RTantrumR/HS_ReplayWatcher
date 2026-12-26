@@ -71,6 +71,11 @@ namespace HsPuzzleBridge
             Element("Star", "Star", null, 0.3f, 5f),
             new Tab { Name = "Trash", Values = new[] { new Param("TrashScale", "Size (at the star's spot)", 0.3f, 5f, 0.1f) } },
             Element("Share", "Share", null, 0.3f, 5f),
+            new Tab { Name = "Highlights", Color = "HighlightCountColor", Values = new[]
+            {
+                new Param("HighlightX", "X", -10f, 80f, 0.25f), new Param("HighlightZ", "Y", -30f, 10f, 0.1f),
+                new Param("HighlightScale", "Size", 0.5f, 6f, 0.1f), new Param("HighlightCountScale", "Count size", 0.2f, 2f, 0.05f),
+            } },
             Element("Bug", "Bug", null, 0.3f, 3f),
             new Tab { Name = "Hand", Color = "HandCountColor", Values = new[]
             {
