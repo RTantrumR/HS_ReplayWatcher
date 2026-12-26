@@ -208,6 +208,9 @@ namespace HsPuzzleBridge
         /// layout reload key.</summary>
         public static void Update()
         {
+            // The popup hangs on the game's overlay, which outlives the lobby: a party leader's queue can start a match
+            // under it, and its click blocker would lie over the board.
+            if (ReplaysOptions.Shown && _page == null) ReplaysOptions.Hide();
             if (!_pageReady || _page == null || _rowsParent == null) return;
             SyncTabLayers();
             string title = HasTabs ? MiddleTabName : CurrentTitle;
