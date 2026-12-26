@@ -86,11 +86,13 @@ namespace HsPuzzleBridge
 
         // ------------------------------------------------------------------ the tour
 
-        /// <summary>Per frame from Plugin.Update: a tour.txt starts the tour (once a second at most).</summary>
+        /// <summary>Per frame from Plugin.Update: a tour.txt starts the tour (looked for once a second, and not during a match:
+        /// the tour begins in the hub or the lobby).</summary>
         internal static void PollTour()
         {
             if (_touring || Time.unscaledTime < _nextTourPoll) return;
             _nextTourPoll = Time.unscaledTime + 1f;
+            if (SceneMgr.Get()?.GetMode() == SceneMgr.Mode.GAMEPLAY) return;
             string trigger = Path.Combine(TourDir, "tour.txt");
             if (!File.Exists(trigger)) return;
             string spec;
