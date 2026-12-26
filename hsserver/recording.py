@@ -120,13 +120,17 @@ def load(path: str | Path) -> Recording:
 
 
 def compress(path: str | Path) -> Path:
-    """Gzip a .jsonl recording beside itself and remove the original once the copy reads back the same."""
+    """Gzip a .jsonl recording beside itself and remove the original once the copy reads back the same and is on the
+    disk itself: a power cut after the removal would otherwise leave a copy of zeros and no original."""
     path = Path(path)
     out = path.with_name(path.name + ".gz")
     tmp = out.with_name(out.name + ".tmp")
     data = path.read_bytes()
-    with gzip.open(tmp, "wb", compresslevel=6) as fh:
-        fh.write(data)
+    with open(tmp, "wb") as raw:
+        with gzip.open(raw, "wb", compresslevel=6) as fh:
+            fh.write(data)
+        raw.flush()
+        os.fsync(raw.fileno())
     with gzip.open(tmp, "rb") as fh:
         if fh.read() != data:
             tmp.unlink(missing_ok=True)

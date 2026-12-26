@@ -282,6 +282,26 @@ def check_reasons(base: Path, root: Path, old: Path | None) -> list[str]:
     return problems
 
 
+def check_compress(base: Path, root: Path, old: Path | None) -> list[str]:
+    """Compressing a recording: the copy is flushed to the disk before the original is deleted."""
+    f = Folder(base, root, "compress", fresh=True)
+    text = plain(recording.recordings(base)[0])
+    path = f.put(BAD + ".jsonl", text)
+    steps: list[str] = []
+    real = recording.os.fsync, recording.os.replace, Path.unlink
+    recording.os.fsync = lambda fd: steps.append("flush") or real[0](fd)
+    recording.os.replace = lambda a, b: steps.append("name") or real[1](a, b)
+    Path.unlink = lambda self, **kw: steps.append("delete") or real[2](self, **kw)
+    try:
+        out = recording.compress(path)
+    finally:
+        recording.os.fsync, recording.os.replace, Path.unlink = real
+    problems = [] if steps == ["flush", "name", "delete"] else [f"the steps were {steps}"]
+    if path.exists() or plain(out) != text:
+        problems.append("the copy isn't the recording")
+    return problems
+
+
 def main() -> int:
     ap = argparse.ArgumentParser(description=__doc__, formatter_class=argparse.RawDescriptionHelpFormatter)
     ap.add_argument("recordings", nargs="+", type=Path)
