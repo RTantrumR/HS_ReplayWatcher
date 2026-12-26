@@ -199,6 +199,8 @@ class ReplayData:
         self.power = {i: decode("PegasusGame.PowerHistory", body)
                       for i, (_, ptype, body, _) in enumerate(self.plan) if ptype == POWER_HISTORY}
         log.info("decoded %d PowerHistory packets in %.1f s", len(self.power), time.perf_counter() - t)
+        # When the server asked the player for input, in plan order.
+        self.prompts = [rel for rel, ptype, _, _ in self.plan if ptype in (ALL_OPTIONS, ENTITY_CHOICES)]
         self.gaps = self._find_gaps(rec, t0)
         self.gap_first = {g.first: g for g in self.gaps}  # plan index of the first packet after a drop -> its gap
         if self.gaps:
@@ -497,8 +499,7 @@ class ReplayData:
 
     def _next_prompt_after(self, rel: float) -> float:
         # >=: a choice offered right after a combat (a trinket pick) can arrive in the combat end's millisecond
-        return float(next((r for r, ptype, _, _ in self.plan if r >= rel and ptype in (ALL_OPTIONS, ENTITY_CHOICES)),
-                          rel))
+        return float(next((r for r in self.prompts if r >= rel), rel))
 
     def turn_at(self, vt: float) -> int:
         """Shop turn number at vt (a combat belongs to the shop turn before it); 0 before the first turn."""
@@ -514,10 +515,9 @@ class ReplayData:
         click = self.actions[k]
         nxt = self.actions[k + 1] if k + 1 < len(self.actions) else float("inf")
         nxt = min(nxt, self.gap_start_after(click) + 0.5)  # a drop ends the answer: the rest comes after a reconnect
-        asks = [rel for rel, ptype, _, _ in self.plan
-                if click < rel < nxt and ptype in (ALL_OPTIONS, ENTITY_CHOICES)]
-        starts = [s for s, _ in self.combats if click < s < nxt]
-        candidates = asks[:1] + starts[:1]
+        asks = (rel for rel in self.prompts if click < rel < nxt)
+        starts = (s for s, _ in self.combats if click < s < nxt)
+        candidates = [t for t in (next(asks, None), next(starts, None)) if t is not None]
         if candidates:
             return float(min(candidates))
         # No new prompt before the next click: take the last packet of the answer.
