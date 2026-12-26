@@ -49,6 +49,7 @@ MAX_LINE = 8 << 20  # real ones: up to ~0.75 MB
 MAX_LINES = 200_000  # real ones: up to ~5,500
 MAX_BODY = 4 << 20  # real ones: up to ~0.56 MB
 MAX_STRING = 4096
+MAX_OBJECTS = 3_000_000  # messages and list items in a game's packets, held in memory to watch it; real ones: up to 840,000
 
 POWER_HISTORY = 19  # packets.py
 TAG_GAME_SEED = 2042
@@ -163,23 +164,29 @@ def _check_value(kind: str, key: str, typ: str, v) -> None:
         raise Refused("fieldForm", f"{kind}.{key}")
 
 
-def _check_strings(obj, path: str = "") -> None:
-    """No field the schema doesn't know, and strings without control characters, anywhere in a decoded body."""
+def _check_decoded(obj, path: str = "") -> int:
+    """No field the schema doesn't know, and strings without control characters, anywhere in a decoded body. Returns
+    the number of messages and list items in it."""
+    count = 0
     if isinstance(obj, dict):
         if "_unknown" in obj:
             raise Refused("unknownProtocolField", path or "top")
+        count = 1
         for k, v in obj.items():
-            _check_strings(v, f"{path}.{k}" if path else k)
+            count += _check_decoded(v, f"{path}.{k}" if path else k)
     elif isinstance(obj, list):
         for v in obj:
-            _check_strings(v, path)
+            count += _check_decoded(v, path) or 1
     elif isinstance(obj, str):
         if len(obj) > MAX_STRING or CONTROL.search(obj):
             raise Refused("oddText", path)
+    return count
 
 
-def check_line(obj, first: bool) -> dict:
-    """One recording line checked; returns the line to store (only its known fields, the body re-encoded)."""
+def check_line(obj, first: bool) -> tuple[dict, int]:
+    """One recording line checked; returns the line to store (only its known fields, the body re-encoded) and the
+    number of messages and list items in its packet."""
+    objects = 0
     if not isinstance(obj, dict):
         raise Refused("notObject")
     kind = obj.get("kind")
@@ -222,12 +229,12 @@ def check_line(obj, first: bool) -> dict:
                 raise Refused("noDecode", PACKET_NAMES[ptype]) from None
             if again != body:
                 raise Refused("inexactDecode", PACKET_NAMES[ptype])
-            _check_strings(decoded)
+            objects = _check_decoded(decoded)
             out["body"] = base64.b64encode(again).decode("ascii")
         out = scrub_line(out)
     elif kind in ("connect", "reconnect"):
         out = scrub_line(out)
-    return out
+    return out, objects
 
 
 def _read_text(path: Path, gz: bool):
@@ -260,7 +267,7 @@ def _read_text(path: Path, gz: bool):
 def rebuild(path: Path, gz: bool, out: Path) -> None:
     """Check every line of a recording and write the checked copy to out (gzipped)."""
     first = True
-    lines = 0
+    lines = objects = 0
     with gzip.open(out, "wt", encoding="utf-8", compresslevel=6) as fh:
         for text in _read_text(path, gz):
             text = text.strip()
@@ -270,7 +277,11 @@ def rebuild(path: Path, gz: bool, out: Path) -> None:
                 obj = json.loads(text)
             except (json.JSONDecodeError, RecursionError):
                 raise Refused("notJson") from None
-            fh.write(json.dumps(check_line(obj, first), separators=(",", ":"), ensure_ascii=False) + "\n")
+            line, inside = check_line(obj, first)
+            objects += inside
+            if objects > MAX_OBJECTS:
+                raise Refused("tooLargeUnpacked")
+            fh.write(json.dumps(line, separators=(",", ":"), ensure_ascii=False) + "\n")
             first = False
             lines += 1
     if lines < 2:

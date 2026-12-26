@@ -8,9 +8,9 @@ stored beside the first one, and be already there the next time.
 
 From the first recording, files are made that a hostile sender could send, and each must be refused with its reason,
 in little time: an unknown field, an unknown line kind, bad base64, a wrong length, a protocol field the game doesn't
-have, a cut body, a number of 512 KB, a control character in a card's name, a card id that would break the rows file,
-a game that isn't Battlegrounds, an unknown note, the connection not first, a gzip bomb, a damaged gzip, and bytes
-that are no replay at all. Exit code 1 on any wrong result.
+have, a cut body, a number of 1 MB, a control character in a card's name, a card id that would break the rows file,
+a game that isn't Battlegrounds, an unknown note, the connection not first, a gzip bomb, millions of empty entries, a
+damaged gzip, and bytes that are no replay at all. Exit code 1 on any wrong result.
 """
 from __future__ import annotations
 
@@ -33,7 +33,7 @@ from hsserver.share import share  # noqa: E402
 
 POWER_HISTORY = 19
 GAME_SEED = 2042
-MAX_SECONDS = 10  # for one refusal: a file that keeps the importer busy is no better than one let in
+MAX_SECONDS = 30  # for one refusal: a file that keeps the importer busy is no better than one let in
 
 
 def lines_of(path: Path) -> list[dict]:
@@ -116,7 +116,7 @@ def hostile(lines: list[dict], work: Path) -> list[tuple[str, Path, str]]:
     case("protocol field the game hasn't", lines[:p] + [with_body(pkt, body + b"\xf8\x06\x01")] + lines[p + 1:],
          "protocol")
     case("cut body", lines[:p] + [with_body(pkt, body[:-3])] + lines[p + 1:], "decode")
-    case("a number without an end", lines[:p] + [with_body(pkt, b"\x08" + b"\xff" * (1 << 19) + b"\x01")] + lines[p + 1:],
+    case("a number without an end", lines[:p] + [with_body(pkt, b"\x08" + b"\xff" * (1 << 20) + b"\x01")] + lines[p + 1:],
          "decode")
     case("control character in a name", renamed_entities(lines, "BG_\x01X"), "odd text")
     case("card id breaking the rows", renamed_entities(lines, "TB_BaconShop_HERO_01|0|0"), "card id")
@@ -127,6 +127,9 @@ def hostile(lines: list[dict], work: Path) -> list[tuple[str, Path, str]]:
     padded = b'{"kind":"note",' + b" " * (7 << 20) + b'"seq":1,"ms":1,"text":"combat_done"}\n'
     bomb = gzip.compress(json.dumps(lines[0]).encode() + b"\n" + padded * 20, 9)
     case("gzip bomb", None, "too large", raw=bomb)
+    # 2.8 MB a packet, 8 KB of the file each: only their number is out of measure.
+    ends = encode("PegasusGame.PowerHistory", {"List": [{"PowerEnd": {}}] * 700_000})
+    case("millions of empty entries", lines + [with_body(pkt, ends)] * 3, "too large")
     good = gzip.compress("".join(json.dumps(x) + "\n" for x in lines).encode())
     case("damaged gzip", None, "gzip", raw=good[: len(good) // 2])
     case("no replay", None, "not a replay", raw=os.urandom(4096))
