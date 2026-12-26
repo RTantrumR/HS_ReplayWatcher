@@ -34,6 +34,15 @@ namespace HsPuzzleBridge
             _joining = true;
         }
 
+        /// <summary>The local join was called off before its game began, so the next game isn't a spectated one. The client
+        /// itself keeps the mark after a cancel made before the connection stands, and after a failed connection: the
+        /// player's next real match then began with them as its spectator, unable to act.</summary>
+        public static void CancelJoin()
+        {
+            NextSpectator(GameMgr.Get()) = false;
+            _joining = false;
+        }
+
         /// <summary>Per frame: forget the watched player once the local game is over.</summary>
         public static void Update()
         {

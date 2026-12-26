@@ -72,6 +72,7 @@ namespace HsPuzzleBridge
                 case FindGameState.CLIENT_ERROR:
                 case FindGameState.SERVER_GAME_CANCELED:
                     _localJoin = false;
+                    SpectatorJoin.CancelJoin();
                     var network = global::Network.Get();
                     if (network != null && network.IsConnectedToGameServer())
                     {
@@ -109,6 +110,7 @@ namespace HsPuzzleBridge
         public static IEnumerator ConnectNextFrame()
         {
             yield return null;
+            if (!_localJoin) yield break; // cancelled within that frame
             var info = new GameServerInfo
             {
                 Address = Plugin.LocalServerHost.Value,
