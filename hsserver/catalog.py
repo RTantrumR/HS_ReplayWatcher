@@ -57,6 +57,8 @@ KEYWORDS = (("T", 190), ("D", 194), ("W", 189), ("R", 1085), ("S", 191), ("P", 3
 # PLAYER_LEADERBOARD_PLACE is the live leaderboard place from the first turn on, so it is final only then.
 TAG_PLAYSTATE, PLAYSTATES_OVER = 17, {4, 5, 6, 8}
 LOCAL_AURORA_PASSWORD = "local"  # what the plugin's local join sends (LocalServer.cs)
+HEARTHSTONE_CAME_OUT = 1394496000  # 2014-03-11
+RECORDER_CAME_OUT = 1790812800  # 2026-10-01: nothing was recorded before
 SETTLED_AFTER_S = 2 * 3600  # a recording untouched this long won't be reconnected to (PacketRecorder.ResumeWithinHours)
 
 
@@ -102,6 +104,41 @@ def _start_time(path: Path) -> str:
         return datetime.strptime(path.stem[:15], "%Y%m%d_%H%M%S").strftime("%Y-%m-%d %H:%M")
     except ValueError:
         return datetime.fromtimestamp(path.stat().st_mtime).strftime("%Y-%m-%d %H:%M")
+
+
+def _played(gid: str, path: Path | None = None) -> float:
+    """When game gid was played (seconds since 1970), to put the games in order: its name's time, unless that can't be
+    right (before the game came out, or still to come), which its file's write time then stands in for. Windows set to a
+    Buddhist or an Islamic calendar names the files by it (the years 2569 and 1448), as a PC with a wrong clock does by
+    that. The write time alone says little: a restored backup can carry 1980 or today."""
+    try:
+        named = datetime.strptime(gid[:15], "%Y%m%d_%H%M%S").timestamp()
+    except (ValueError, OSError, OverflowError):
+        named = 0.0
+    if HEARTHSTONE_CAME_OUT <= named <= time.time() + 86400 or not path:
+        return named
+    try:
+        return path.stat().st_mtime
+    except OSError:
+        return named
+
+
+def _beyond(paths: dict[str, Path], keep: int) -> list[str]:
+    """The games (id -> file) to delete so that the newest keep stay. Deleting can't be undone, and either of a game's
+    dates can be wrong (see _played): a game goes only if its name and its file's write time both put it behind keep
+    others. One date that can't be right leaves it to the other. A game with none that can be is neither deleted nor
+    counted: a PC whose clock was ahead would otherwise lose every game played after it was set right."""
+    dates = {}
+    for gid, path in paths.items():
+        try:
+            named, written = _played(gid, path), path.stat().st_mtime
+        except OSError:  # gone meanwhile
+            continue
+        real = [t for t in (named, written) if RECORDER_CAME_OUT <= t <= time.time() + 86400]
+        if real:
+            dates[gid] = real[0], real[-1]
+    stay = {gid for i in (0, 1) for gid in sorted(dates, key=lambda gid: (dates[gid][i], gid), reverse=True)[:keep]}
+    return [gid for gid in dates if gid not in stay]
 
 
 def read_game(path: Path) -> Game | None:
@@ -377,7 +414,7 @@ def scan(folder: str | Path, keep: int | None = None, seed: dict[str, dict] | No
     """Every replayable game in folder, newest first; reads only files the cache doesn't know as they are.
     A game's recording is compressed once the game is over for the player (a placement) or its file has been
     left alone long enough that no reconnect will carry it on. With keep, the recordings of all but the newest
-    keep games are deleted (made-up seed rows aren't files and don't count). seed is another folder's cache
+    keep games are deleted (see _beyond; made-up seed rows aren't files and don't count). seed is another folder's cache
     (the recordings' one, for the saved folder): a file copied from there, same name, size and write time, is
     known without decoding. The newest are read first, and every game read is written down at once, beside what was
     listed before: a scan that is cut off (the PC turned off) keeps its work, and the games just played come first."""
@@ -388,7 +425,13 @@ def scan(folder: str | Path, keep: int | None = None, seed: dict[str, dict] | No
     games: list[Game] = []
     paths: dict[str, Path] = {}
     unlisted: Counter[str] = Counter()  # why -> how many
-    waiting = recordings(folder)  # oldest first
+    waiting = recordings(folder)
+    when = {game_id(p): _played(game_id(p), p) for p in waiting}
+
+    def played(g: Game) -> tuple[float, str]:
+        return when.get(g.id) or _played(g.id), g.id
+
+    waiting.sort(key=lambda p: (when[game_id(p)], p.name))  # the newest last, read first
     while waiting:
         path = waiting.pop()
         was = files.get(path.name) or (seed or {}).get(path.name)
@@ -407,26 +450,23 @@ def scan(folder: str | Path, keep: int | None = None, seed: dict[str, dict] | No
             unlisted["unreadable" if "reader" in known else known["why"]] += 1
         if known != was:
             _write_cache(folder, fresh | {p.name: files[p.name] for p in waiting if p.name in files})
-            _write_rows(folder / ROWS_NAME,
-                        games + [before[i] for i in map(game_id, waiting) if i in before] + _seeds(folder))
+            unread = [before[i] for i in map(game_id, waiting) if i in before]
+            _write_rows(folder, sorted(games + unread + _seeds(folder), key=played, reverse=True))
     if keep is not None and keep > 0:
-        games.sort(key=lambda g: g.id, reverse=True)
-        kept = games[:keep]
-        for g in games[keep:]:
+        for gid in _beyond(paths, keep):
             try:
-                paths[g.id].unlink()
-                fresh.pop(paths[g.id].name, None)
-                log.info("deleted %s (keeping the last %d games)", paths[g.id].name, keep)
+                paths[gid].unlink()
+                fresh.pop(paths[gid].name, None)
+                games = [g for g in games if g.id != gid]
+                log.info("deleted %s (keeping the last %d games)", paths[gid].name, keep)
             except OSError as e:
-                log.warning("could not delete %s: %s", paths[g.id].name, e)
-                kept.append(g)
-        games = kept
+                log.warning("could not delete %s: %s", paths[gid].name, e)
     _write_cache(folder, fresh)
     log.info("listed %d game(s) from %s%s", len(games), folder,
              "; not listed: " + ", ".join(f"{n} {why}" for why, n in unlisted.most_common()) if unlisted else "")
     games += _seeds(folder)
-    games.sort(key=lambda g: g.id, reverse=True)
-    _write_rows(folder / ROWS_NAME, games)
+    games.sort(key=played, reverse=True)
+    _write_rows(folder, games)
     return games
 
 
@@ -434,8 +474,8 @@ def _write_cache(folder: Path, files: dict[str, dict]) -> None:
     _write(folder / CACHE_NAME, json.dumps({"version": CACHE_VERSION, "files": dict(sorted(files.items()))}, indent=1))
 
 
-def _write_rows(path: Path, games: list[Game]) -> None:
-    _write(path, "\n".join(row(g) for g in sorted(games, key=lambda g: g.id, reverse=True)))
+def _write_rows(folder: Path, games: list[Game]) -> None:
+    _write(folder / ROWS_NAME, "\n".join(row(g) for g in games))
 
 
 def _write(path: Path, text: str) -> None:

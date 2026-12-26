@@ -12,6 +12,7 @@ import argparse
 import gzip
 import json
 import logging
+import os
 import shutil
 import subprocess
 import sys
@@ -299,6 +300,63 @@ def check_compress(base: Path, root: Path, old: Path | None) -> list[str]:
     problems = [] if steps == ["flush", "name", "delete"] else [f"the steps were {steps}"]
     if path.exists() or plain(out) != text:
         problems.append("the copy isn't the recording")
+    return problems
+
+
+def check_keep(base: Path, root: Path, old: Path | None) -> list[str]:
+    """Only the oldest games are deleted beyond the number kept, whatever year the files' names say."""
+    problems = []
+    good = recording.recordings(base)[0]
+    for what, year in (("a Buddhist calendar", "2569"), ("an Islamic calendar", "1448")):
+        f = Folder(base, root, f"keep{year}", fresh=True)
+        for path in recording.recordings(f.path):
+            path.unlink()
+        # Four games on four days; that calendar named the first two files, or the last two.
+        for names in ([year, year, "2026", "2026"], ["2026", "2026", year, year]):
+            ids = []
+            for day, start in enumerate(names):
+                path = f.put(f"{start}12{day + 1:02d}_120000_game{day}.jsonl.gz", good.read_bytes())
+                played = time.mktime((2026, 12, 1 + day, 12, 40, 0, 0, 0, -1))
+                os.utime(path, (played, played))
+                ids.append(recording.game_id(path))
+            got, _, error = scan(f.path, keep=3)
+            if error or got != ids[:0:-1]:
+                problems.append(f"{what}, {names}: kept {got}; {error}")
+            for path in recording.recordings(f.path):
+                path.unlink()
+    # Games in the order they were played: the day their file's name says and the day it was last written. A game goes
+    # only if both put it behind the three newest.
+    now = time.time()
+    today = {name: int((now + days * 86400) // 86400) for name, days in (("d-5", -5), ("d-4", -4), ("d-3", -3), ("d-2", -2),
+             ("d-1", -1), ("a week behind", -8), ("a year ahead", 366))} | {"1980": 3652, "2000": 10957}
+    for what, dates, gone in (
+            ("nothing wrong", [("d-5", "d-5"), ("d-4", "d-4"), ("d-3", "d-3"), ("d-2", "d-2")], [0]),
+            ("the newest file's date reset to 1980", [("d-5", "d-5"), ("d-4", "d-4"), ("d-3", "d-3"), ("d-2", "1980")], [0]),
+            ("every date reset to 1980", [("d-5", "1980"), ("d-4", "1980"), ("d-3", "1980"), ("d-2", "1980")], [0]),
+            ("the old files copied today", [("d-5", "d-1"), ("d-4", "d-1"), ("d-3", "d-3"), ("d-2", "d-2")], []),
+            ("the clock back in 2000 for the newest", [("d-5", "d-5"), ("d-4", "d-4"), ("d-3", "d-3"), ("2000", "2000")], []),
+            ("the clock set right during the newest", [("d-5", "d-5"), ("d-4", "d-4"), ("d-3", "d-3"), ("a week behind", "d-2")], []),
+            ("the clock a year ahead for three games", [("a year ahead", "a year ahead")] * 3 + [("d-3", "d-3"), ("d-2", "d-2")], [])):
+        f = Folder(base, root, "dates" + str(abs(hash(what))), fresh=True)
+        for path in recording.recordings(f.path):
+            path.unlink()
+        ids = []
+        for i, (named, written) in enumerate(dates):
+            day = time.strftime("%Y%m%d", time.gmtime(today[named] * 86400))
+            path = f.put(f"{day}_12000{i}_game{i}.jsonl.gz", good.read_bytes())
+            os.utime(path, (today[written] * 86400 + 43200 + i,) * 2)
+            ids.append(recording.game_id(path))
+        _, _, error = scan(f.path, keep=3)
+        left = {recording.game_id(p) for p in recording.recordings(f.path)}
+        if error or left != {gid for i, gid in enumerate(ids) if i not in gone}:
+            problems.append(f"{what}: deleted games {[i for i, gid in enumerate(ids) if gid not in left]}, not {gone}; {error}")
+        if sorted(listed(f.path)) != sorted(left):
+            problems.append(f"{what}: listed {listed(f.path)}, not what is left")
+    f = Folder(base, root, "times", fresh=True)
+    path = f.put(BAD + ".jsonl", plain(good))
+    os.utime(path, (1.6e9, 1.6e9))
+    if recording.compress(path).stat().st_mtime != 1.6e9:
+        problems.append("compressing a recording changed its write time")
     return problems
 
 
