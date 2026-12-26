@@ -138,6 +138,11 @@ namespace HsPuzzleBridge
 
         private void Update()
         {
+            if (!Patches.ReplaysWork)
+            {
+                CombatDoneNote.Update(); // the recorder's
+                return;
+            }
             if (!FrameProbe.Value)
             {
                 LocalServer.Update();
@@ -224,6 +229,7 @@ namespace HsPuzzleBridge
 
         private void LateUpdate()
         {
+            if (!Patches.ReplaysWork) return;
             if (!FrameProbe.Value) { PageSlideGuard.LateUpdate(); return; }
             _probeWatch.Restart();
             PageSlideGuard.LateUpdate();
@@ -233,15 +239,15 @@ namespace HsPuzzleBridge
 
         private void OnGUI()
         {
-            ReplaysEditor.OnGUI();
+            if (Patches.ReplaysWork) ReplaysEditor.OnGUI();
         }
 
         private void OnApplicationQuit() => ReplayServerProcess.Stop("HS is quitting");
 
         private void OnDestroy()
         {
-            ReplayControl.Shutdown();
             PacketRecorder.Close();
+            ReplayControl.Shutdown();
         }
     }
 }
