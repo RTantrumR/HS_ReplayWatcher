@@ -35,7 +35,7 @@ from hsserver.proto import decode  # noqa: E402
 CREATE = b"GameState.DebugPrintPower() - CREATE_GAME"
 COUNT = b"GameState.DebugPrintPowerList() - Count="
 SEED_RE = re.compile(rb"tag=(?:GAME_SEED|2042) value=(\d+)")
-LOST = ("refused", "unreadableGame")
+LOST = ("refused", "unreadableGameAt")
 
 
 def other_mode(first: bytes) -> list[bytes]:

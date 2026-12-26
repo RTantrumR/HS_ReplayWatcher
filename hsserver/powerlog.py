@@ -313,6 +313,13 @@ class Dropped:
     where: str  # its CREATE_GAME, "file:line"
     header: dict  # as Game.header; empty when the log has none
     why: str
+    ms: int  # its CREATE_GAME's line time, on the log's own clock
+
+    @property
+    def time(self) -> str:
+        """When it began, HH:MM."""
+        minutes = self.ms // 60000 % 1440
+        return f"{minutes // 60:02d}:{minutes % 60:02d}"
 
     @property
     def is_other_mode(self) -> bool:
@@ -446,13 +453,13 @@ class Parser:
         or the one before a game being created, stands."""
         self._check_games()
         if self._creating:
-            self.dropped.append(Dropped(self._cg_where, {}, why))
+            self.dropped.append(Dropped(self._cg_where, {}, why, self._packet_ms))
             self._size = self._size_before
             self._store_game()
         elif self.game is not None and self.game.complete:
             self._store_game()
         elif self.game is not None:
-            self.dropped.append(Dropped(self.game.where, self.game.header, why))
+            self.dropped.append(Dropped(self.game.where, self.game.header, why, self.game.start_ms))
         self._size = self._size_packet = 0
         self.game = self._entries = self._entry = self._cg_part = self._print = self._open_options = None
         self._creating = False
@@ -1216,7 +1223,7 @@ class Games:
         self._parts = []
         for parts in join_reconnects(parser.finish()):
             if sum(p.size for p in parts) > MAX_SIZE:
-                parser.dropped.append(Dropped(parts[0].where, parts[0].header, "its parts are more than a game can hold"))
+                parser.dropped.append(Dropped(parts[0].where, parts[0].header, "its parts are more than a game can hold", parts[0].start_ms))
             else:
                 self._parts.append(parts)
 
@@ -1230,7 +1237,7 @@ class Games:
             except Exception as e:  # noqa: BLE001 - as in Parser._try
                 if self._parser.strict or isinstance(e, OSError):
                     raise
-                self._parser.dropped.append(Dropped(parts[0].where, parts[0].header, f"{type(e).__name__}: {e}"))
+                self._parser.dropped.append(Dropped(parts[0].where, parts[0].header, f"{type(e).__name__}: {e}", parts[0].start_ms))
                 continue
             yield game.pop()
 

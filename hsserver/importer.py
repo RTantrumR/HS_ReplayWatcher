@@ -123,6 +123,7 @@ REASONS = {  # code: the English reason ({0} = its detail); the plugin's catalog
     "notJson": "a line is not valid JSON",
     "noGame": "no game in it",
     "unreadableGame": "the game can't be read",
+    "unreadableGameAt": "the game of {0} can't be read",
     "notBattlegrounds": "not a Battlegrounds game with a player to watch",
     "badCardId": "a card id of an unexpected form",
     "unreadableLog": "the Power.log can't be read",
@@ -132,6 +133,7 @@ REASONS = {  # code: the English reason ({0} = its detail); the plugin's catalog
     "tooLargeLog": "too large for a Power.log",
     "notReplay": "not a replay or a Power.log",
     "unreadable": "couldn't be read ({0})",
+    "tooSlow": "it took too long to read",
     "alreadyIn": "already in {0}",
 }
 
@@ -410,7 +412,7 @@ def import_log(path: Path, into: Path, known: list[Path]) -> list[dict]:
             except Refused as e:
                 r = e.row()
             results.append(r)
-        lost = [Refused("unreadableGame").row() for d in parser.dropped if not d.is_other_mode]
+        lost = [Refused("unreadableGameAt", d.time).row() for d in parser.dropped if not d.is_other_mode]
         if not results:
             # "No Battlegrounds game" only when the log's games are known to be of other modes.
             raise Refused("unreadableLog" if lost or not (games or parser.dropped) else "noBgInLog")
@@ -458,7 +460,7 @@ def import_in_time(path: Path, into: Path, known: list[Path]) -> list[dict]:
     except KeyboardInterrupt:
         if not late:
             raise
-        return [Refused("unreadable", "TimeoutError").row()]
+        return [Refused("tooSlow").row()]
     except Exception as e:  # noqa: BLE001 - one bad file never stops the others
         return [Refused("unreadable", type(e).__name__).row()]
     finally:
