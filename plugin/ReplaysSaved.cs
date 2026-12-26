@@ -505,9 +505,8 @@ namespace HsPuzzleBridge
                 return false;
             }
             ReplayServerProcess.WaitForScan(5000);
-            Plugin.SavedDir.Value = full;
+            int stuck = ReplayLibrary.ChangeFolder(full);
             Plugin.Log.LogInfo("Replays: saved and imported games go to " + full);
-            int stuck = ReplayLibrary.MoveLibrary(old);
             ReplayLibrary.SplitSavedDir();
             if (stuck > 0) Alert(Strings.T("folder.stuck.title"), Strings.F("folder.stuck.body", Fit.FilePath(old)));
             return true;

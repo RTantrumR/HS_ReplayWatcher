@@ -97,6 +97,7 @@ namespace HsPuzzleBridge
         {
             _open = true;
             LastError = null;
+            PacketRecorder.EndSession();
             // The converter makes it too; here it exists for the scan and the server from the first open.
             try { Directory.CreateDirectory(ImportedDir); }
             catch (Exception e) { Plugin.Log.LogWarning("Replays: can't create the imported folder: " + e.Message); }
@@ -136,16 +137,42 @@ namespace HsPuzzleBridge
         public static void SplitSavedDir()
         {
             if (!HasSavedDir) return;
+            FinishMoves();
             MoveGames(SavedRoot, SavedDir);
             MoveGames(Plugin.Logs, ImportedDir);
             if (Plugin.RecordingsDir.Value.Length == 0) MoveGames(Plugin.DefaultRecordings, RecentDir);
         }
 
-        /// <summary>The chosen folder changed: the previous one's games move in (a game the new folder has already stays
-        /// behind, as does the rest of the folder). Returns how many files couldn't move.</summary>
-        public static int MoveLibrary(string from)
+        /// <summary>Another folder is chosen, and the games move there. The one before is noted in the config first and stays
+        /// noted until all its games have moved: a move cut short (the game closed, a file in use, a drive unplugged) goes
+        /// on at the page's next open. Returns how many files couldn't move.</summary>
+        public static int ChangeFolder(string to)
         {
-            if (string.IsNullOrEmpty(from)) return 0;
+            if (!string.IsNullOrEmpty(SavedRoot)) Plugin.MovingFrom.Value += "|" + SavedRoot;
+            Plugin.SavedDir.Value = to;
+            return FinishMoves();
+        }
+
+        private static int FinishMoves()
+        {
+            int stuck = 0;
+            var left = new List<string>();
+            foreach (string from in Plugin.MovingFrom.Value.Split(new[] { '|' }, StringSplitOptions.RemoveEmptyEntries))
+            {
+                if (SamePath(from, SavedRoot)) continue;
+                int files = MoveLibrary(from);
+                if (files > 0 || !Directory.Exists(from)) left.Add(from);
+                stuck += files;
+            }
+            string value = string.Join("|", left.ToArray());
+            if (Plugin.MovingFrom.Value != value) Plugin.MovingFrom.Value = value;
+            return stuck;
+        }
+
+        /// <summary>A folder chosen before: its games move into the chosen one (a game this has already stays behind, as
+        /// does the rest of the folder). Returns how many files couldn't move.</summary>
+        private static int MoveLibrary(string from)
+        {
             int stuck = MoveGames(from, SavedDir) + MoveGames(Path.Combine(from, "Saved"), SavedDir) +
                         MoveGames(Path.Combine(from, "Imported"), ImportedDir);
             if (Plugin.RecordingsDir.Value.Length == 0) stuck += MoveGames(Path.Combine(from, "Recent"), RecentDir);
@@ -170,8 +197,7 @@ namespace HsPuzzleBridge
                 Plugin.Log.LogWarning($"Replays: can't move off the Desktop, no folder {to}: {e.Message}");
                 return;
             }
-            Plugin.SavedDir.Value = to;
-            int stuck = MoveLibrary(desktop);
+            int stuck = ChangeFolder(to);
             foreach (string name in new[] { "Recent", "Saved", "Imported" })
             {
                 string left = Path.Combine(desktop, name);
@@ -210,6 +236,23 @@ namespace HsPuzzleBridge
             catch (Exception) { return false; } // a path Windows can't read is no known folder
         }
 
+        /// <summary>Move a file whole: to another drive it is copied under another name first, so that a copy cut off half
+        /// way never passes for the game, and the original goes last.</summary>
+        private static void MoveFile(string path, string to)
+        {
+            if (string.Equals(Path.GetPathRoot(path), Path.GetPathRoot(to), StringComparison.OrdinalIgnoreCase))
+            {
+                File.Move(path, to);
+                return;
+            }
+            string copy = to + ".moving";
+            using (new FileStream(path, FileMode.Open, FileAccess.Read, FileShare.Read)) // fails while it is being recorded
+                File.Copy(path, copy, true);
+            using (var file = new FileStream(copy, FileMode.Open, FileAccess.Write)) file.Flush(true);
+            File.Move(copy, to);
+            File.Delete(path);
+        }
+
         private static int MoveGames(string from, string to)
         {
             int stuck = 0;
@@ -227,7 +270,7 @@ namespace HsPuzzleBridge
                     string dst = Path.Combine(to, name);
                     if (File.Exists(dst)) continue;
                     // A file in use or without access stays for the next open; the others still move.
-                    try { File.Move(path, dst); moved++; }
+                    try { MoveFile(path, dst); moved++; }
                     catch (Exception e)
                     {
                         if (++stuck <= 3) Plugin.Log.LogWarning($"Replays: can't move {name} yet: {e.Message}");

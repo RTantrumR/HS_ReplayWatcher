@@ -24,15 +24,16 @@ namespace HsPuzzleBridge
     }
 
     // Outgoing game-server packets. EncodePacket's only caller is SendGamePacket; the result is
-    // [int32 type][int32 size][body], so the body starts at offset 8.
+    // [int32 type][int32 size][body], so the body starts at offset 8. Without a connection the client drops the packet
+    // (RpcController.SendData): it isn't part of the game.
     [HarmonyPatch(typeof(QueueDispatcher), nameof(QueueDispatcher.EncodePacket))]
     internal static class RecordOutgoing
     {
-        private static void Postfix(int packetType, byte[] __result)
+        private static void Postfix(QueueDispatcher __instance, int packetType, byte[] __result)
         {
             try
             {
-                if (__result == null || __result.Length < 8) return;
+                if (__result == null || __result.Length < 8 || !__instance.IsConnectedToGameServer()) return;
                 PacketRecorder.Packet("C2S", packetType, __result, 8, __result.Length - 8);
             }
             catch (Exception e) { Plugin.Log.LogError("RecordOutgoing: " + e); }

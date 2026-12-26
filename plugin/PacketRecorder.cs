@@ -10,6 +10,7 @@ namespace HsPuzzleBridge
     /// so every write goes through one lock. One file per game: a connection to a game that already has a
     /// recording (a reconnect after a crash, a disconnect or a relaunch) carries on in that file after a
     /// "reconnect" line, with the sequence and the clock continued (the clock across the time away).
+    /// The file is closed as soon as the connection is gone (EndSession), so that the scan and a folder change can have it.
     /// Recordings stay plain JSONL; the catalog scan compresses them once their game is over.
     /// A folder that can't be written to (Windows guards Documents and the Desktop, a drive is full or gone) costs no game:
     /// the default one takes it. The Replays page lists it from there, and moves it over (ReplayLibrary.SplitSavedDir)
@@ -26,6 +27,8 @@ namespace HsPuzzleBridge
         private static Stopwatch _clock;
         private static long _clockOffset;
         private static int _seq;
+        private static string _game; // the last connection's game (see StartSession) and its handle
+        private static uint _gameHandle;
         private static bool _skipping; // a local session, or no folder to write to: its packets aren't recorded
         private static int _lost; // lines this recording couldn't take (a full disk)
         private static bool _torn; // the last write failed
@@ -39,6 +42,8 @@ namespace HsPuzzleBridge
             lock (Gate)
             {
                 CloseLocked();
+                _game = game;
+                _gameHandle = gameHandle;
                 // Spectating another player isn't recorded: watching a party member after being knocked out joins
                 // with the player's own game handle, so it would carry on in (and spoil) the player's recording.
                 _skipping = local ? !Plugin.RecordLocalSessions.Value : spectating;
@@ -170,7 +175,9 @@ namespace HsPuzzleBridge
             lock (Gate)
             {
                 if (_skipping) return;
-                if (_writer == null)
+                // A packet after the connection's end belongs to the game that just closed.
+                string ended = _writer == null && _game != null ? FindRecording(_game, _gameHandle) : null;
+                if (_writer == null && (ended == null || !Resume(ended)))
                 {
                     // Packets with no GotoGameServer seen first (e.g. plugin loaded mid-game): still keep them.
                     if (!Create("_nosession.jsonl", null))
@@ -194,6 +201,10 @@ namespace HsPuzzleBridge
                 WriteLocked("{\"kind\":\"note\",\"text\":" + Json.Str(text) + "}");
             }
         }
+
+        /// <summary>The connection to the game is gone. Nothing is lost if it isn't over: a reconnect continues the file, and
+        /// so does any further packet.</summary>
+        public static void EndSession() => Close();
 
         public static void Close()
         {

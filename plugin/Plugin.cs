@@ -23,7 +23,7 @@ namespace HsPuzzleBridge
         internal static ConfigEntry<float> EditorX, EditorY, BarX, BarY, ActionBoost, ActionBoostSeconds;
         internal static ConfigEntry<bool> BarCompact, FrameProbe, NoAskRemove, NoAskDelete;
         internal static ConfigEntry<KeyCode> UiDumpKey, EditorKey;
-        internal static ConfigEntry<string> PythonExe, ServerDir, RowLayout, SavedDir, IssuesUrl, SortSaved, SortImported;
+        internal static ConfigEntry<string> PythonExe, ServerDir, RowLayout, SavedDir, MovingFrom, IssuesUrl, SortSaved, SortImported;
 
         private void Awake()
         {
@@ -55,6 +55,9 @@ namespace HsPuzzleBridge
                 "Folder for the replays (its Recent, Saved and Imported folders), outside the Hearthstone folder " +
                 "so updates and reinstalls never touch it. Empty: asked for (a folder window) the first time a game is " +
                 "saved or imported. The Replays page's settings change it and move the games.");
+            MovingFrom = Config.Bind("Library", "MovingFrom", "",
+                "Folders chosen before (separated by |) whose games haven't all moved to SavedDir yet; the Replays page goes on " +
+                "with it each time it opens and clears this.");
             NoAskRemove = Config.Bind("Library", "NoAskRemove", false,
                 "Remove saved or imported replays without asking (the Replays page's settings).");
             NoAskDelete = Config.Bind("Library", "NoAskDelete", false,
