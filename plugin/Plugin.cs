@@ -142,6 +142,9 @@ namespace HsPuzzleBridge
         /// is chosen, whose Imported folder then takes them (<see cref="ReplayLibrary.SplitSavedDir"/>).</summary>
         internal static string Logs => Path.Combine(DataDir, "Logs");
 
+        /// <summary>The games saved for their highlights, one id a line (<see cref="ReplayLibrary.HighlightsSaved"/>).</summary>
+        internal static string HighlightsSaved => Path.Combine(DataDir, "highlights_saved.txt");
+
         /// <summary>The bug reports' folders (<see cref="BugReport"/>).</summary>
         internal static string Reports => Path.Combine(DataDir, "Reports");
 

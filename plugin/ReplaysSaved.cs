@@ -1,5 +1,6 @@
 using HsPuzzleBridge.Localization;
 using System;
+using System.Collections.Generic;
 using System.IO;
 using System.Linq;
 using HarmonyLib;
@@ -25,6 +26,7 @@ namespace HsPuzzleBridge
     /// - Unsaving asks first (<see cref="ConfirmPopup"/>; the settings can turn the asking off): still in the recent
     ///   or the imported list, the saved copy is removed; one saved from the imported list (FromImportedFile) moves
     ///   back there; otherwise it moves back to the recent list if that has room, else it is deleted.
+    /// - A recent game with a highlighted turn (<see cref="HighlightNote"/>) is saved by itself, once.
     /// </summary>
     internal static partial class ReplaysUi
     {
@@ -433,17 +435,7 @@ namespace HsPuzzleBridge
                 PickSavedDir(() => Save(id));
                 return;
             }
-            string recent = ReplayLibrary.RecordingOf(ReplayLibrary.Recent, id);
-            string src = recent ?? ReplayLibrary.RecordingIn(ReplayLibrary.ImportedDir, id);
-            if (src == null) { Plugin.Log.LogWarning("Replays: no recording to save for " + id); return; }
-            string dst = Path.Combine(ReplayLibrary.SavedDir, Path.GetFileName(src));
-            try
-            {
-                Directory.CreateDirectory(ReplayLibrary.SavedDir);
-                if (!File.Exists(dst)) File.Copy(src, dst);
-                if (recent == null) SetFromImported(id, true);
-                Plugin.Log.LogInfo($"Replays: saved {id} to {ReplayLibrary.SavedDir}");
-            }
+            try { if (!CopyToSaved(id)) return; }
             catch (Exception e)
             {
                 Plugin.Log.LogWarning($"Replays: couldn't save {id}: {e.Message}");
@@ -451,13 +443,79 @@ namespace HsPuzzleBridge
                 ReplayLibrary.RefreshIds();
                 return;
             }
-            ReplayLibrary.SetSavedRow(id, true);
             ReplayServerProcess.ScanCatalog(); // lists the copy in the saved folder's own catalog (from the cache)
         }
 
+        /// <summary>The copy in the saved folder, and its row. False: there is no recording to copy.</summary>
+        private static bool CopyToSaved(string id)
+        {
+            string recent = ReplayLibrary.RecordingOf(ReplayLibrary.Recent, id);
+            string src = recent ?? ReplayLibrary.RecordingIn(ReplayLibrary.ImportedDir, id);
+            if (src == null) { Plugin.Log.LogWarning("Replays: no recording to save for " + id); return false; }
+            string dst = Path.Combine(ReplayLibrary.SavedDir, Path.GetFileName(src));
+            Directory.CreateDirectory(ReplayLibrary.SavedDir);
+            if (!File.Exists(dst)) ReplayLibrary.CopyFile(src, dst);
+            if (recent == null) SetFromImported(id, true);
+            Plugin.Log.LogInfo($"Replays: saved {id} to {ReplayLibrary.SavedDir}");
+            ReplayLibrary.SetSavedRow(id, true);
+            return true;
+        }
+
+        // Highlighted games the folder was asked for, and those whose failed copy the player was told of.
+        private static readonly HashSet<string> AskedFor = new HashSet<string>(), ToldOf = new HashSet<string>();
+
+        /// <summary>After each scan the page asks for: the recent games with a highlighted turn that are over and were never
+        /// saved for it are saved, as their stars would do it. One that can't be copied now stays for the next time, and the
+        /// scan deletes none of them meanwhile. With no folder chosen yet it is asked for, once for each such game while
+        /// Hearthstone runs. Not while the player is in a match or looking for one: a party can start one under the page.</summary>
+        internal static void SaveHighlighted()
+        {
+            if (!ReplayLibrary.CanJoin() || ReplayLibrary.WatchingId != null) return;
+            var done = ReplayLibrary.HighlightsSaved();
+            if (done == null) return;
+            var ids = ReplayLibrary.Recent.Entries.Where(e => e.Highlights > 0 && !done.Contains(e.Id) && IsOver(e))
+                                   .Select(e => e.Id).ToList();
+            if (ids.Count == 0) return;
+            if (!ReplayLibrary.HasSavedDir)
+            {
+                // A chosen folder that is missing (a drive unplugged) comes back: nothing to ask.
+                if (!string.IsNullOrEmpty(ReplayLibrary.SavedRoot) || ids.All(AskedFor.Contains) || !PageShown ||
+                    FolderPicker.Open || ReplaysOptions.Shown || DialogManager.Get()?.ShowingDialog() == true) return;
+                AskedFor.UnionWith(ids);
+                PickSavedDir(ReplayServerProcess.ScanCatalog, "folder.pick.highlights"); // then this again
+                return;
+            }
+            bool saved = false, failed = false;
+            foreach (string id in ids)
+                try
+                {
+                    if (!ReplayLibrary.SavedIds.Contains(id))
+                    {
+                        if (!CopyToSaved(id)) continue;
+                        saved = true;
+                    }
+                    ReplayLibrary.SetHighlightsSaved(id);
+                }
+                catch (Exception e)
+                {
+                    failed |= ToldOf.Add(id);
+                    Plugin.Log.LogWarning($"Replays: couldn't save {id} for its highlights: {e.Message}");
+                }
+            if (failed) UIStatus.Get()?.AddError(Strings.T("highlight.cantSave"));
+            if (saved) ReplayServerProcess.ScanCatalog();
+        }
+
+        /// <summary>No reconnect will carry the recording on: the scan compresses it then (hsserver.catalog, SETTLED_AFTER_S).</summary>
+        private static bool IsOver(ReplayLibrary.Entry entry)
+        {
+            string path = ReplayLibrary.RecordingOf(ReplayLibrary.Recent, entry.Id);
+            return path != null && (path.EndsWith(".gz") || entry.Place > 0 ||
+                                    (DateTime.UtcNow - File.GetLastWriteTimeUtc(path)).TotalHours > 2);
+        }
+
         /// <summary>Ask for the folder of saved and imported games; then (if the folder is taken) go on.</summary>
-        private static void PickSavedDir(Action then) =>
-            FolderPicker.Pick(Strings.T("folder.pick.description"), Strings.T("folder.pick.message"),
+        private static void PickSavedDir(Action then, string message = "folder.pick.message") =>
+            FolderPicker.Pick(Strings.T("folder.pick.description"), Strings.T(message),
                               path => { if (UseSavedDir(path)) then(); },
                               ReplayLibrary.HasSavedDir ? ReplayLibrary.SavedRoot : null);
 
@@ -630,6 +688,8 @@ namespace HsPuzzleBridge
 
         private static void AfterUnsave(string id, Action change)
         {
+            // For good: a highlighted game isn't saved by itself again.
+            if (ReplayLibrary.Saved.Entries.Any(e => e.Id == id && e.Highlights > 0)) ReplayLibrary.SetHighlightsSaved(id);
             try
             {
                 change();

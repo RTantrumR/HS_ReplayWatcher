@@ -70,6 +70,7 @@
   "folder.pick.header": "Choose a folder",
   "folder.pick.description": "Choose a folder for your Hearthstone replays (outside the Hearthstone folder).",
   "folder.pick.message": "A folder window has opened (it may be behind the game). Choose a folder for your replays: recent, saved and imported games are kept there, about 1 MB each.",
+  "folder.pick.highlights": "You highlighted a turn, so that game will be saved. A folder window has opened (it may be behind the game). Choose a folder for your replays: recent, saved and imported games are kept there, about 1 MB each.",
   "folder.files.header": "Choose replays",
   "folder.another.title": "Choose another folder",
   "folder.another.insideHs": "That folder is inside the Hearthstone folder, which game updates and repairs can clear. Please choose a folder outside it.",
@@ -143,6 +144,7 @@
   "highlight.on": "Turn {0} highlighted",
   "highlight.off": "Turn {0} is no longer highlighted",
   "highlight.notRecorded": "This game isn't being recorded, so the turn can't be highlighted",
+  "highlight.cantSave": "Replays: couldn't save a highlighted replay, it will be tried again",
 
   "library.cantStart": "Replays: can't start a game right now",
   "library.dropped": "Replays: your replay is loaded, but you're in a game or looking for one. Watch it again later.",

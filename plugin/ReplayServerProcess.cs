@@ -54,7 +54,7 @@ namespace HsPuzzleBridge
             var info = new ProcessStartInfo
             {
                 FileName = Plugin.Python,
-                Arguments = $"-m hsserver.catalog {RecentFolders("")} --keep {Plugin.KeepGames.Value}" +
+                Arguments = $"-m hsserver.catalog {RecentFolders("")} --keep {Plugin.KeepGames.Value} --starred {Quote(Plugin.HighlightsSaved)}" +
                             (ReplayLibrary.HasSavedDir ? $" --saved {Quote(ReplayLibrary.SavedDir)}" : "") +
                             $" --logs {Quote(ReplayLibrary.ImportedDir)}",
                 WorkingDirectory = Plugin.Server,

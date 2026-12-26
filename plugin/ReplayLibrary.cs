@@ -27,6 +27,7 @@ namespace HsPuzzleBridge
             public string Id, Start, Hero;
             public int Place, Turns, Minutes;
             public int? Rating, Change;
+            public int Highlights; // how many turns the player highlighted (HighlightNote)
             public readonly List<Minion> Board = new List<Minion>(), Hand = new List<Minion>();
             public readonly List<string> HeroPowers = new List<string>(), Trinkets = new List<string>();
             /// <summary>The quest that traded the hero power away and its reward (the rows file's 13th field).</summary>
@@ -236,8 +237,8 @@ namespace HsPuzzleBridge
             catch (Exception) { return false; } // a path Windows can't read is no known folder
         }
 
-        /// <summary>Move a file whole: to another drive it is copied under another name first, so that a copy cut off half
-        /// way never passes for the game, and the original goes last.</summary>
+        /// <summary>Move a file whole: to another drive it is copied (<see cref="CopyFile"/>), and the original goes
+        /// last.</summary>
         private static void MoveFile(string path, string to)
         {
             if (string.Equals(Path.GetPathRoot(path), Path.GetPathRoot(to), StringComparison.OrdinalIgnoreCase))
@@ -245,12 +246,18 @@ namespace HsPuzzleBridge
                 File.Move(path, to);
                 return;
             }
+            CopyFile(path, to);
+            File.Delete(path);
+        }
+
+        /// <summary>Copy a file whole: under another name first, so that a copy cut off half way never passes for the game.</summary>
+        public static void CopyFile(string path, string to)
+        {
             string copy = to + ".moving";
             using (new FileStream(path, FileMode.Open, FileAccess.Read, FileShare.Read)) // fails while it is being recorded
                 File.Copy(path, copy, true);
             using (var file = new FileStream(copy, FileMode.Open, FileAccess.Write)) file.Flush(true);
             File.Move(copy, to);
-            File.Delete(path);
         }
 
         private static int MoveGames(string from, string to)
@@ -348,7 +355,7 @@ namespace HsPuzzleBridge
         /// the Watch and again when the replay is loaded, seconds later: by then the player may be in the queue or in a
         /// match of their own, which joining the replay would cost them. The connection is asked for as the client's own
         /// join does (Network.GotoGameServer).</summary>
-        private static bool CanJoin()
+        public static bool CanJoin()
         {
             var mode = SceneMgr.Get().GetMode();
             return BattleNet.IsConnected() && !GameMgr.Get().IsFindingGame()
@@ -384,7 +391,11 @@ namespace HsPuzzleBridge
         public static void Update()
         {
             float now = Time.unscaledTime;
-            if (ReplayServerProcess.TakeScanDone() && _open) LoadRows();
+            if (ReplayServerProcess.TakeScanDone() && _open)
+            {
+                LoadRows();
+                AfterScan(ReplaysUi.SaveHighlighted);
+            }
             if (_afterScan != null && !ReplayServerProcess.Scanning)
             {
                 var action = _afterScan;
@@ -461,8 +472,35 @@ namespace HsPuzzleBridge
             LoadRows();
         }
 
+        /// <summary>The games already saved for their highlights (ids), or null if that can't be read now. Each is saved only
+        /// once, so one the player has unstarred stays so. The scan reads the list too: a highlighted game not on it is never
+        /// deleted as old. It lies outside the player's folder, which can be changed or unplugged.</summary>
+        public static HashSet<string> HighlightsSaved()
+        {
+            try
+            {
+                return new HashSet<string>(File.Exists(Plugin.HighlightsSaved) ? File.ReadAllLines(Plugin.HighlightsSaved) : new string[0]);
+            }
+            catch (Exception e)
+            {
+                Plugin.Log.LogWarning("Replays: can't read which highlighted games were saved: " + e.Message);
+                return null;
+            }
+        }
+
+        public static void SetHighlightsSaved(string id)
+        {
+            try
+            {
+                if (HighlightsSaved()?.Contains(id) != false) return;
+                Directory.CreateDirectory(Plugin.DataDir);
+                File.AppendAllText(Plugin.HighlightsSaved, "\n" + id + "\n"); // a line cut off by a crash spoils only itself
+            }
+            catch (Exception e) { Plugin.Log.LogWarning($"Replays: can't note that {id} was saved: {e.Message}"); }
+        }
+
         /// <summary>Every view's rows file: one game per line, newest first,
-        /// id|start|hero|place|turns|minutes|rating|change|board|hero powers|trinkets|hand|hero power quest|icon tags (board, hand: card:attack:health:golden[:keywords];
+        /// id|start|hero|place|turns|minutes|rating|change|board|hero powers|trinkets|hand|hero power quest|icon tags|highlights (board, hand: card:attack:health:golden[:keywords];
         /// lists comma-separated; see hsserver.catalog.row). Public: the saved view's file is also written by the page.</summary>
         public static void LoadRows()
         {
@@ -526,6 +564,7 @@ namespace HsPuzzleBridge
                 if (f.Length > 11) ParseCards(f[11], entry.Hand);
                 if (f.Length > 12) entry.HpQuest.AddRange(f[12].Split(new[] { ',' }, StringSplitOptions.RemoveEmptyEntries));
                 if (f.Length > 13) ParseTags(f[13], entry.IconTags);
+                if (f.Length > 14) entry.Highlights = ParseInt(f[14]) ?? 0;
                 entries.Add(entry);
             }
             view.Loaded = true;
