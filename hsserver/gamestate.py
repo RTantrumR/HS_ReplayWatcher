@@ -66,7 +66,15 @@ class GameState:
         self.entities: dict[int, Ent] = {}
 
     def copy(self) -> "GameState":
-        return copy.deepcopy(self)
+        """A state that can be applied to on its own. Shares create_game and the tag lists' values: they are only
+        ever replaced, never changed in place."""
+        gs = GameState()
+        gs.create_game = self.create_game
+        gs.game_entity_id = self.game_entity_id
+        gs.player_entity_ids = list(self.player_entity_ids)
+        gs.entities = {eid: Ent(e.id, e.card_id, dict(e.tags), dict(e.def_tags), dict(e.tag_lists), dict(e.def_tag_lists))
+                       for eid, e in self.entities.items()}
+        return gs
 
     # ---- applying history ------------------------------------------------------------------------------
 
