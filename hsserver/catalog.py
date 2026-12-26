@@ -541,17 +541,22 @@ def main() -> int:
                                    "its own catalog files, nothing deleted)")
     args = ap.parse_args()
     failed = False
-    unwritten: list[Game] = []  # the first folder's games that its rows file couldn't take: listed with the fallback's
+    unwritten: list[Game] = []  # the games that a folder's rows file couldn't take: the first one's go with the fallback's
     seeds = {"": args.fallback, "saved: ": args.folder}  # where a folder's files come from: their games are known there
     for name, folder in (("", args.folder), ("fallback: ", args.fallback), ("saved: ", args.saved), ("logs: ", args.logs)):
-        if name and not (folder and Path(folder).is_dir()):
+        needed = name == "fallback: " and unwritten
+        if name and not (folder and (needed or Path(folder).is_dir())):
             continue
         try:
+            if needed:
+                Path(folder).mkdir(parents=True, exist_ok=True)
             games = scan(folder, keep=None if name else args.keep, also=unwritten if name == "fallback: " else None,
                          seed=_read_cache(Path(seeds[name])) if seeds.get(name) else None)
-            if not name:
-                rows = _read_rows(Path(folder) / ROWS_NAME)
-                unwritten = [g for g in games if g.id not in rows]
+            rows = _read_rows(Path(folder) / ROWS_NAME)
+            unwritten = [g for g in games if g.id not in rows]
+            if unwritten and (name or not args.fallback):
+                log.error("%d game(s) can't be listed: could not write the rows in %s", len(unwritten), folder)
+                failed = True
             for g in games:
                 print(f"{name}{g!a}")
         except Exception:  # the other folders' games are listed all the same

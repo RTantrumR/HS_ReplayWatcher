@@ -303,6 +303,35 @@ def check_cache(base: Path, root: Path, old: Path | None) -> list[str]:
     return problems
 
 
+def check_unwritten(base: Path, root: Path, old: Path | None) -> list[str]:
+    """Games that no rows file could take end the scan with an exit code of 1; the fallback's rows may take them."""
+    problems = []
+    real, argv = catalog._write, sys.argv
+    for what, refuses, options, want in (
+            ("one folder", ["one"], [], 1), ("one folder without games", ["empty"], [], 0),
+            ("the saved games' folder", ["saved"], ["--saved", "saved"], 1),
+            ("a folder with a fallback", ["one"], ["--fallback", "new"], 0),
+            ("a folder and its fallback", ["one", "new"], ["--fallback", "new"], 1),
+            ("nothing", [], ["--saved", "saved"], 0)):
+        where = root / ("unwritten " + what)
+        for name in ("one", "saved", "empty"):
+            Folder(base, where, name)
+        for path in recording.recordings(where / "empty"):
+            path.unlink()
+        catalog._write = lambda path, text: None if path.parent.name in refuses else real(path, text)
+        sys.argv = ["catalog", str(where / ("empty" if "empty" in refuses else "one"))]
+        sys.argv += [str(where / x) if x in ("saved", "new") else x for x in options]
+        try:
+            code = catalog.main()
+        finally:
+            catalog._write, sys.argv = real, argv
+        if code != want:
+            problems.append(f"{what} takes no rows: exit code {code}, not {want}")
+        if "--fallback" in options and want == 0 and len(listed(where / "new")) != len(recording.recordings(base)):
+            problems.append(f"{what}: the fallback's rows are {listed(where / 'new')}")
+    return problems
+
+
 def check_reasons(base: Path, root: Path, old: Path | None) -> list[str]:
     """The log says how many recordings aren't listed and why; those reasons are remembered."""
     f = Folder(base, root, "reasons")
