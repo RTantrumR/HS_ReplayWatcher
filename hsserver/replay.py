@@ -339,6 +339,8 @@ class ReplayData:
             tail = min(BLOCK_TAIL_MS, BLOCK_TAIL_SHARE * span)
             step = (span - lead - tail) / len(mine)
             recorded = self._match_block_notes(mine, [x for x in notes if start <= x[0] < stop])
+            if recorded and recorded[-1] >= stop:
+                recorded = None
             for n, j in enumerate(mine):
                 b = self.blocks[j]
                 vt = recorded[n] if recorded else start + lead + step * n
@@ -349,7 +351,8 @@ class ReplayData:
 
     def _match_block_notes(self, mine: list[int], notes: list[tuple[float, int, int]]) -> list[float] | None:
         """The note time of each block in mine (in order: the next note with the block's type and source), or None
-        unless every block has one and the times rise."""
+        unless every block has one and the times don't fall. The client often begins two blocks in the same
+        millisecond: the later one is put 1 ms after the earlier, as each point needs a time of its own."""
         times, k = [], 0
         for j in mine:
             b = self.blocks[j]
@@ -359,8 +362,10 @@ class ReplayData:
                 return None
             times.append(notes[k][0])
             k += 1
-        if any(t2 <= t1 for t1, t2 in zip(times, times[1:])):
+        if any(t2 < t1 for t1, t2 in zip(times, times[1:])):
             return None
+        for i in range(1, len(times)):
+            times[i] = max(times[i], times[i - 1] + 1)
         return times
 
     def _back_landings(self) -> list[float]:
