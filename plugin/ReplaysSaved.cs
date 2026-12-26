@@ -467,7 +467,8 @@ namespace HsPuzzleBridge
         /// <summary>After each scan the page asks for: the recent games with a highlighted turn that are over and were never
         /// saved for it are saved, as their stars would do it. One that can't be copied now stays for the next time, and the
         /// scan deletes none of them meanwhile. With no folder chosen yet it is asked for, once for each such game while
-        /// Hearthstone runs. Not while the player is in a match or looking for one: a party can start one under the page.</summary>
+        /// Hearthstone runs, and not over the welcome guide's steps, which a window would end: at the page's next opening then.
+        /// Not while the player is in a match or looking for one: a party can start one under the page.</summary>
         internal static void SaveHighlighted()
         {
             if (!ReplayLibrary.CanJoin() || ReplayLibrary.WatchingId != null) return;
@@ -479,7 +480,7 @@ namespace HsPuzzleBridge
             if (!ReplayLibrary.HasSavedDir)
             {
                 // A chosen folder that is missing (a drive unplugged) comes back: nothing to ask.
-                if (!string.IsNullOrEmpty(ReplayLibrary.SavedRoot) || ids.All(AskedFor.Contains) || !PageShown ||
+                if (!string.IsNullOrEmpty(ReplayLibrary.SavedRoot) || ids.All(AskedFor.Contains) || !PageShown || _step >= 0 ||
                     FolderPicker.Open || ReplaysOptions.Shown || DialogManager.Get()?.ShowingDialog() == true) return;
                 AskedFor.UnionWith(ids);
                 PickSavedDir(ReplayServerProcess.ScanCatalog, "folder.pick.highlights"); // then this again
