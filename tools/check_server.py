@@ -236,6 +236,62 @@ def check_scan(rec: Path, tmp: Path) -> list[str]:
     return problems
 
 
+def check_sizes(rec: Path, tmp: Path) -> list[str]:
+    """A packet with an impossible size ends its own connection, not the server."""
+    shutil.copy2(rec, tmp)
+    problems = []
+    with Server(tmp) as s:
+        s.watch(game_id(rec))
+        for size, body in ((-50, bytes(4)), (1 << 30, bytes(1 << 16))):
+            with socket.create_connection(("127.0.0.1", s.port)) as sock:
+                sock.settimeout(1)
+                try:
+                    sock.sendall(struct.pack("<ii", PING, size) + body)
+                    while sock.recv(1 << 16):
+                        pass
+                except ConnectionError:
+                    pass
+                except TimeoutError:
+                    problems.append(f"{size} bytes: the connection stays open")
+                if not s.ask("library").startswith("library="):
+                    return [*problems, f"{size} bytes: the server doesn't answer any more"]
+    return problems
+
+
+def check_closed_ports(rec: Path, tmp: Path) -> list[str]:
+    """Answers to senders that are gone don't silence the control port."""
+    with Server(tmp) as s:
+        for _ in range(10):
+            with socket.socket(socket.AF_INET, socket.SOCK_DGRAM) as gone:
+                gone.sendto(b"library", ("127.0.0.1", s.control))
+        time.sleep(0.5)
+        answers = [s.ask("library") for _ in range(3)]
+        return [] if all(answers) else [f"answers after ten of them: {answers}"]
+
+
+def check_strangers(rec: Path, tmp: Path) -> list[str]:
+    """Other connections to the game port don't mix into the answers about the replay."""
+    shutil.copy2(rec, tmp)
+    problems = []
+    with Server(tmp) as s:
+        s.watch(game_id(rec))
+        strangers = [socket.create_connection(("127.0.0.1", s.port)) for _ in range(3)]
+        client = Client(s)
+        client.first(ENTITY_CHOICES)
+        strangers += [socket.create_connection(("127.0.0.1", s.port)) for _ in range(3)]
+        strangers[-1].sendall(b"GET / HTTP/1.1\r\nHost: 127.0.0.1\r\n\r\n")
+        s.ask("pastpick")
+        s.ask("time 300000 1")
+        time.sleep(0.5)
+        for _ in range(3):
+            answer = s.ask("status")
+            if answer.count("Replay x1") != 1 or float(answer.split("vt=")[1].split(";")[0]) < 200000:
+                problems.append(f"with other connections open: {answer!r}")
+        for sock in [*strangers, client.sock]:
+            sock.close()
+    return problems
+
+
 def main() -> int:
     ap = argparse.ArgumentParser(description=__doc__, formatter_class=argparse.RawDescriptionHelpFormatter)
     ap.add_argument("recording", type=Path)

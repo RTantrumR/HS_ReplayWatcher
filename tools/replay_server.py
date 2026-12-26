@@ -58,7 +58,9 @@ def main() -> None:
     if args.parent_pid:
         threading.Thread(target=exit_with_parent, args=(args.parent_pid,), daemon=True).start()
     try:
-        asyncio.run(serve(library, args.host, args.port, args.speed, DEFAULT_QUIET, args.control_port))
+        # Not Windows' default (proactor) loop: it stops reading the control port for good after answers to closed ports.
+        asyncio.run(serve(library, args.host, args.port, args.speed, DEFAULT_QUIET, args.control_port),
+                    loop_factory=asyncio.SelectorEventLoop)
     except KeyboardInterrupt:
         pass
 

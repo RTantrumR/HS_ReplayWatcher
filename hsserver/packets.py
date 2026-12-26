@@ -9,6 +9,7 @@ import struct
 from dataclasses import dataclass
 
 HEADER = struct.Struct("<ii")
+MAX_CLIENT_PACKET = 1 << 20  # bytes; the game client's packets are a few hundred at most
 
 # PacketID enums of blizzard.bgsclient PegasusGame.* (client 36.6), plus the two Deadend decoders
 # registered in Networking.PacketDecoderManager.
@@ -57,7 +58,8 @@ class Packet:
 
 
 class FrameReader:
-    """Incremental splitter for a TCP byte stream into packets."""
+    """Incremental splitter for a client's TCP byte stream into packets. A size no client sends (negative, or over
+    MAX_CLIENT_PACKET) raises ConnectionError: whatever is connected there isn't one."""
 
     def __init__(self) -> None:
         self._buf = bytearray()
@@ -67,6 +69,8 @@ class FrameReader:
         out: list[Packet] = []
         while len(self._buf) >= HEADER.size:
             ptype, size = HEADER.unpack_from(self._buf)
+            if not 0 <= size <= MAX_CLIENT_PACKET:
+                raise ConnectionError(f"a packet of {size} bytes")
             if len(self._buf) < HEADER.size + size:
                 break
             body = bytes(self._buf[HEADER.size:HEADER.size + size])

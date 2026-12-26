@@ -614,6 +614,7 @@ class ReplaySession:
         self._held_animated_ms = 0.0  # how long the client has been animating it, in original-speed ms
         self.quiet_types = quiet_types
         self.received = Counter()
+        self.joined = False  # the connection has sent a client's handshake
         self.sent = 0
         self.idx = 0  # next plan packet to send
         self.vt = data.start_vt  # virtual clock, ms since the recorded Handshake
@@ -1067,6 +1068,7 @@ class ReplaySession:
                 for pk in frames.feed(data):
                     self.received[pk.type] += 1
                     if pk.type in (HANDSHAKE, SPECTATOR_HANDSHAKE):
+                        self.joined = True
                         log.info("C2S %s (%d bytes)", pk.name, len(pk.body))
                         if pk.type == HANDSHAKE:
                             log.warning("player handshake: this server replays to spectators; the client may act")
@@ -1186,7 +1188,7 @@ class ReplaySession:
             for t in done:
                 if t.exception():
                     raise t.exception()
-        except (ConnectionResetError, BrokenPipeError) as e:
+        except ConnectionError as e:
             log.info("connection lost: %s", e)
             client_closed = True
         finally:
@@ -1208,13 +1210,18 @@ class ReplaySession:
 class ControlProtocol(asyncio.DatagramProtocol):
     """One UTF-8 command per datagram; replies with the session status (or library/catalog/points data)."""
 
-    def __init__(self, sessions: set[ReplaySession], library: "Library"):
-        self.sessions = sessions
+    def __init__(self, connections: set[ReplaySession], library: "Library"):
+        self.connections = connections
         self.library = library
         self.transport: asyncio.DatagramTransport | None = None
 
     def connection_made(self, transport) -> None:
         self.transport = transport
+
+    @property
+    def sessions(self) -> list[ReplaySession]:
+        """The clients in a replay (one that is just connecting, if there is no other): not whatever else has connected."""
+        return [s for s in self.connections if s.joined] or list(self.connections)
 
     def _page_start(self, arg: str) -> int:
         try:
@@ -1244,13 +1251,13 @@ class ControlProtocol(asyncio.DatagramProtocol):
             self.transport.sendto(reply.encode("utf-8"), addr)
             return
         cmd = raw.lower()
-        if not self.sessions:
+        sessions = self.sessions
+        if not sessions:
             reply = "speed=1;vt=0;Replay: no game connected"
         else:
-            texts = [s.control(cmd) for s in self.sessions]
-            first = next(iter(self.sessions))
+            texts = [s.control(cmd) for s in sessions]
             # speed/vt let the plugin match client animations and its timer clock to the replay position.
-            reply = first.state_prefix() + " / ".join(texts)
+            reply = sessions[0].state_prefix() + " / ".join(texts)
         log.info("control %r -> %s", cmd, reply)
         self.transport.sendto(reply.encode("utf-8"), addr)
 
