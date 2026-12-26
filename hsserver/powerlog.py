@@ -103,6 +103,11 @@ SEND_OPTION_RE = re.compile(r"^selectedOption=(-?\d+) selectedSubOption=(-?\d+) 
 SEND_CHOICES_RE = re.compile(r"^id=(\d+) ChoiceType=(\w+)")
 CHOSEN_ENTITY_RE = re.compile(r"^m_chosenEntities\[(\d+)\]=(.*)$")
 SESSION_DIR_RE = re.compile(r"Hearthstone_(\d{4})_(\d\d)_(\d\d)_\d\d_\d\d_\d\d")
+NEW_ENTRY_RE = re.compile(r"^[A-Z]{2,}(?:_[A-Z]+)*(?= |$)")  # an entry's first word
+ENTRIES = ("TAG_CHANGE", "BLOCK_START", "BLOCK_END", "FULL_ENTITY", "SHOW_ENTITY", "CHANGE_ENTITY", "HIDE_ENTITY",
+           "META_DATA", "SUB_SPELL_START", "SUB_SPELL_END", "CREATE_GAME", "RESET_GAME", "VO_SPELL", "SHUFFLE_DECK",
+           "CACHED_TAG_FOR_DORMANT_CHANGE")
+OPTION_TYPES = {"PASS": 1, "END_TURN": 2, "POWER": 3}
 CONTINUATIONS = ("tag=", "Info[", "Source =", "Targets[", "GameEntity EntityID=", "Player EntityID=")
 
 
@@ -266,20 +271,37 @@ class Game:
         return self.players.get(self.local_player, 0)
 
 
+@dataclass
+class Dropped:
+    """A game left out because the log says something in it that this reader doesn't understand."""
+    where: str  # its CREATE_GAME, "file:line"
+    header: dict  # as Game.header; empty when the log has none
+    why: str
+
+    @property
+    def is_other_mode(self) -> bool:
+        """The log says it isn't a Battlegrounds game."""
+        return bool(self.header.get("GameType")) and not str(self.header["GameType"]).startswith("GT_BATTLEGROUNDS")
+
+
 class Parser:
-    """Feeds lines, collects games. One instance per ordered list of files (a game may span a rotation)."""
+    """Feeds lines, collects games. One instance per ordered list of files (a game may span a rotation).
+    What it can't read costs the game it is in: that one is left out (dropped) and reading goes on at the next
+    CREATE_GAME. With strict it raises instead."""
 
     def __init__(self, enums: Enums, strict: bool = False) -> None:
         self.enums = enums
-        self.strict = strict  # a name enums.json doesn't know fails the conversion instead of being dropped
-        self.games: list[Game] = []
+        self.strict = strict  # anything unknown or unreadable fails the conversion instead of being left out
+        self.games: list[Game] = []  # self.game, when there is one, is the last
+        self.dropped: list[Dropped] = []
         self.game: Game | None = None
         self.state = GameState()  # the stream as received (controllers for click inference, ResetGame rebuilds)
         self.executed = GameState()  # the stream as executed (the PowerTaskList pass): combat phase for notes
         # The GameState-pass packet being read.
         self._entries: list[dict] | None = None
-        self._count = 0
+        self._count: int | None = 0  # None: the log starts at this packet, after the line that gives its count
         self._packet_ms = 0
+        self._creating = False  # the packet being read starts a game that isn't in games yet
         self._entry: dict | None = None  # the entry taking continuation lines
         self._entry_kind = ""
         self._cg_part: dict | None = None  # CREATE_GAME: the GameEntity/Player whose tag lines follow
@@ -295,20 +317,21 @@ class Parser:
         self._open_options: tuple[dict, int] | None = None  # the last AllOptions not yet answered, and its time
         self._answered: set[int] = set()  # option ids a click was inferred for (a reprint doesn't reopen them)
         self._last_options_id = 0  # the last AllOptions printed: what a SendOption answers
-        self.partial_lines = 0  # lines before a file's first CREATE_GAME (a game the previous file began)
+        self.partial_lines = 0  # lines before a file's first CREATE_GAME (a game the previous file began), or of a dropped one
         # The combat phase tag as the log may print it: by name, or by number for a client that had no name for it.
         self._phase_names = {str(TAG_BACON_IN_COMBAT_PHASE)} | {
             n for n, v in enums.enums["GAME_TAG"].items() if v == TAG_BACON_IN_COMBAT_PHASE}
         self._alt_names = {str(TAG_BACON_ALT_TAVERN_IN_PROGRESS)} | {
             n for n, v in enums.enums["GAME_TAG"].items() if v == TAG_BACON_ALT_TAVERN_IN_PROGRESS}
         self._file = ""
+        self._where = ""  # the line being read
 
     def start_file(self, name: str) -> None:
         """A new log file: its clock is its own, and a game the last one cut off is only joined up afterwards
         (join_reconnects), so nothing carries over."""
-        self._flush_packet(None)
-        self._flush_print()
+        self._flush_all()
         self.game = None
+        self._creating = False
         self.executed = GameState()
         self._ptl_phase = self._ptl_alt = 0
         self._ptl_timewarped = False
@@ -317,8 +340,7 @@ class Parser:
 
     def end_file(self, offset_ms: int, first_game: int) -> None:
         """The file is read: put its games (games[first_game:]) on the absolute clock."""
-        self._flush_packet(None)
-        self._flush_print()
+        self._flush_all()
         for g in self.games[first_game:]:
             g.start_ms += offset_ms
             g.end_ms += offset_ms
@@ -332,11 +354,36 @@ class Parser:
     # ---- driving ------------------------------------------------------------------------------------------
 
     def feed(self, line: Line) -> None:
+        self._where = line.where
+        if line.logger != "GameState.DebugPrintPower":
+            # On its own: what is wrong with the packet that ends here isn't this line's.
+            self._try(self._flush_packet, line)
+        self._try(self._line, line)
+
+    def _try(self, read, *args) -> None:
+        try:
+            read(*args)
+        except Exception as e:  # noqa: BLE001 - whatever a line breaks costs its game, not the log
+            if self.strict:
+                raise
+            self._drop_game(str(e) if isinstance(e, LogError) else f"{self._where}: {type(e).__name__}: {e}")
+
+    def _drop_game(self, why: str) -> None:
+        """The game being read is left out, and nothing more is read until the next CREATE_GAME. A game that was over,
+        or the one before a game being created, stands."""
+        if self._creating:
+            self.dropped.append(Dropped(self._cg_where, {}, why))
+        elif self.game is not None and not self.game.complete:
+            self.dropped.append(Dropped(self.game.where, self.game.header, why))
+            self.games.pop()
+        self.game = self._entries = self._entry = self._cg_part = self._print = self._open_options = None
+        self._creating = False
+
+    def _line(self, line: Line) -> None:
         logger, text = line.logger, line.text
         if logger == "GameState.DebugPrintPower":
             self._power_line(line)
             return
-        self._flush_packet(line)
         if logger == "GameState.DebugPrintPowerList":
             m = re.match(r"^Count=(\d+)", text)
             if not m:
@@ -344,6 +391,9 @@ class Parser:
             self._entries, self._count, self._packet_ms, self._entry = [], int(m.group(1)), line.ms, None
             return
         if self.game is None:
+            if logger == "GameState.DebugPrintGame" and self.dropped and "GameType" not in self.dropped[-1].header:
+                read_header(text, self.dropped[-1].header)  # a game whose start couldn't be read: which mode it was
+                return
             if logger.startswith("GameState."):
                 self.partial_lines += 1
             return
@@ -357,17 +407,28 @@ class Parser:
             self._executed_line(line)
 
     def finish(self) -> list[Game]:
-        self._flush_packet(None)
-        self._flush_print()
+        self._flush_all()
         if self.enums.unknown and self.strict:
             raise LogError("names enums.json doesn't know: " + ", ".join(sorted(self.enums.unknown)))
         return self.games
+
+    def _flush_all(self) -> None:
+        self._try(self._flush_packet, None)
+        self._try(self._flush_print)
 
     # ---- the GameState pass: packets ----------------------------------------------------------------------
 
     def _power_line(self, line: Line) -> None:
         self._flush_print()
         stripped = line.text.lstrip(" ")
+        if not self.strict:
+            creates = stripped.startswith("CREATE_GAME")
+            if creates and self._entries is None:
+                self._entries, self._count, self._packet_ms, self._entry = [], None, line.ms, None
+            elif self.game is None and not creates and not self._entries:
+                self._entries = None  # the rest of a game that began before the log, or was dropped
+                self.partial_lines += 1
+                return
         if self._entries is None:
             raise LogError(f"{line.where}: power line outside a packet")
         if stripped.startswith(CONTINUATIONS):
@@ -383,9 +444,9 @@ class Parser:
             return
         entries, count, ms = self._entries, self._count, self._packet_ms
         self._entries = self._entry = self._cg_part = None
-        if line is None and len(entries) < count:
+        if line is None and (count is None or len(entries) < count):
             return  # the log ends inside this packet: the client went while writing it
-        if len(entries) != count:
+        if count is not None and len(entries) != count:
             raise LogError(f"{line.where if line else 'end'}: packet of {ms} ms printed Count={count} but {len(entries)} entries were read")
         entries = [e for e in entries if "_dropped" not in e]
         if not entries:
@@ -436,6 +497,7 @@ class Parser:
         real = [p["Id"] for p in cg["Players"] if p["GameAccountId"]["Hi"] or p["GameAccountId"]["Lo"]]
         game.local_player = real[0] if len(real) == 1 else 0
         self._open_options = None
+        self._creating = False
 
     def _parse_entry(self, s: str, line: Line) -> dict:
         E = self.enums
@@ -443,7 +505,7 @@ class Parser:
             # An entry the client's own printer has no text for (37.2.2: TAG_LIST_CHANGE): it counts, its contents are lost.
             name = s.split()[-1]
             E.unknown[name] = E.unknown.get(name, 0) + 1
-            self._entry = None
+            self._entry, self._entry_kind = {}, "dropped"
             return {"_dropped": s}
         if s.startswith("TAG_CHANGE "):
             m = TAG_CHANGE_RE.match(s)
@@ -516,7 +578,7 @@ class Parser:
             self._entry = None
             return {"SubSpellEnd": {}}
         if s.startswith("CREATE_GAME"):
-            self._entry, self._cg_part, self._cg_where = None, None, line.where
+            self._entry, self._cg_part, self._cg_where, self._creating = None, None, line.where, True
             self._entry = {"GameEntity": {"Id": 0, "Tags": []}, "Players": []}
             self._entry_kind = "create"
             return {"CreateGame": self._entry}
@@ -545,6 +607,13 @@ class Parser:
             if tag is None:
                 return {"_dropped": s}
             return {"CachedTagForDormantChange": {"Entity": self._entity(m.group(1), line), **tag}}
+        m = NEW_ENTRY_RE.match(s)
+        if m and m.group() not in ENTRIES and not self.strict:
+            # A kind of entry a newer client added: left out like one it couldn't print.
+            key = f"entry {m.group()}"
+            E.unknown[key] = E.unknown.get(key, 0) + 1
+            self._entry, self._entry_kind = {}, "dropped"
+            return {"_dropped": s}
         raise LogError(f"{line.where}: unknown power line {s!r}")
 
     def _continuation(self, s: str, line: Line) -> None:
@@ -588,6 +657,8 @@ class Parser:
                 if m.group(1) != "Source":
                     self._entry["TargetEntityIds"].append(self._entity(m.group(2), line))
                 return
+        elif self._entry_kind == "dropped":
+            return
         raise LogError(f"{line.where}: continuation {s!r} doesn't fit a {self._entry_kind} entry")
 
     def _entity(self, text: str, line: Line) -> int:
@@ -625,8 +696,7 @@ class Parser:
         if m:
             game.names[int(m.group(1))] = m.group(2)
             return
-        key, _, value = text.partition("=")
-        game.header[key] = int(value) if value.isdigit() else value
+        read_header(text, game.header)
 
     def _print_line(self, logger: str, line: Line) -> None:
         text = line.text
@@ -668,7 +738,9 @@ class Parser:
             s = text.strip()
             m = OPTION_RE.match(s)
             if m and self._print and self._print[0] == "options":
-                opt: dict = {"Type_": {"PASS": 1, "END_TURN": 2, "POWER": 3}[m.group(2)]}
+                if m.group(2) not in OPTION_TYPES:
+                    raise LogError(f"{line.where}: unknown option type {m.group(2)!r}")
+                opt: dict = {"Type_": OPTION_TYPES[m.group(2)]}
                 if m.group(2) == "POWER":
                     opt["MainOption"] = self._sub_option(m.group(3), m.group(4), m.group(5), line)
                 self._print[1]["Options"].append(opt)
@@ -863,6 +935,12 @@ class Parser:
         shop closing (BACON_ALT_TAVERN_IN_PROGRESS -> 0 a moment before BACON_IN_COMBAT_PHASE -> 0) doesn't
         reopen it."""
         return self._ptl_phase == 1 and not self._ptl_alt and not self._ptl_timewarped
+
+
+def read_header(text: str, header: dict) -> None:
+    """A DebugPrintGame line (GameType=GT_BATTLEGROUNDS) into the header."""
+    key, _, value = text.partition("=")
+    header[key] = int(value) if value.isdigit() else value
 
 
 def option_index(options: list[dict], source: int, target: int) -> int | None:
@@ -1089,7 +1167,8 @@ def collect(paths: list[Path]) -> list[Path]:
 
 def parse(paths: list[Path], enums: Enums | None = None, strict: bool = False,
           date: dt.date | None = None) -> tuple[list[Game], Parser]:
-    """Every game in the logs, in time order (date: the first line's date in every file; default: first_day)."""
+    """Every game in the logs, in time order (date: the first line's date in every file; default: first_day); those
+    that couldn't be read are in the parser's dropped."""
     parser = Parser(enums or Enums(), strict)
     for path in paths:
         first_game = len(parser.games)
@@ -1100,12 +1179,19 @@ def parse(paths: list[Path], enums: Enums | None = None, strict: bool = False,
             last_ms = line.ms
         day0 = first_day(path, last_ms, date)
         parser.end_file((day0 - EPOCH.date()).days * 86400000, first_game)
-    games = join_reconnects(parser.finish())
-    for g in games:
-        fill_player_infos(g)
-        fill_turn_timers(g)
-        fill_hide_chosen(g)
-        drop_inferred_clicks(g)
+    games = []
+    for g in join_reconnects(parser.finish()):
+        try:
+            fill_player_infos(g)
+            fill_turn_timers(g)
+            fill_hide_chosen(g)
+            drop_inferred_clicks(g)
+        except Exception as e:  # noqa: BLE001 - as in Parser._try
+            if strict:
+                raise
+            parser.dropped.append(Dropped(g.where, g.header, f"{type(e).__name__}: {e}"))
+            continue
+        games.append(g)
     return games, parser
 
 
@@ -1126,7 +1212,8 @@ def main(argv: list[str] | None = None) -> int:
     ap.add_argument("--force", action="store_true", help="rewrite games already converted")
     ap.add_argument("--all", action="store_true", help="also convert games that aren't Battlegrounds")
     ap.add_argument("--no-scan", action="store_true", help="don't rebuild the Logs folder's catalog afterwards")
-    ap.add_argument("--strict", action="store_true", help="fail on a name enums.json doesn't know instead of dropping it")
+    ap.add_argument("--strict", action="store_true",
+                    help="fail on anything unknown or unreadable instead of leaving it, or the game it is in, out")
     args = ap.parse_args(argv)
     files = collect(args.logs)
     if not files:
@@ -1143,7 +1230,14 @@ def main(argv: list[str] | None = None) -> int:
         print("  names enums.json doesn't know (dropped; an older or newer client's): "
               + ", ".join(f"{k} x{n}" for k, n in sorted(enums.unknown.items())))
     if parser.partial_lines:
-        print(f"  skipped {parser.partial_lines} lines before a file's first CREATE_GAME (a game an earlier log file began)")
+        print(f"  skipped {parser.partial_lines} lines of no game read here (before a file's first CREATE_GAME: a game an "
+              f"earlier log file began; or the rest of a game left out)")
+    for d in parser.dropped:
+        why = d.why.encode("ascii", "backslashreplace").decode()  # it can hold a player's name, any script
+        print(f"- {d.header.get('GameType', 'game')} at {d.where} left out: {why}")
+    if not games and (parser.dropped or parser.partial_lines):
+        print("error: no game could be read")
+        return 1
     written = 0
     for g in games:
         start = EPOCH + dt.timedelta(milliseconds=g.start_ms)

@@ -1,0 +1,157 @@
+"""Prove that a problem in a Power.log costs at most the game it is in.
+
+    python tools/check_log_damage.py <Power.log>
+
+The log needs two or more Battlegrounds games. Copies of it are damaged the ways real logs are (a game of another mode
+whose opponent's name the log gives away late, a start in the middle of a game or right at one, a line lost) or a newer
+client would (an entry or an option it has no name for here), and imported as a player would: every other game must
+come out with the same content as from the whole log, and a game lost must be answered as one that can't be read. A log
+with nothing readable in it must say so, and not that it has no Battlegrounds game. --strict must still fail on each.
+Exit code 1 on any wrong result.
+"""
+from __future__ import annotations
+
+import argparse
+import contextlib
+import gzip
+import io
+import os
+import re
+import shutil
+import sys
+import tempfile
+from pathlib import Path
+
+sys.path.insert(0, str(Path(__file__).resolve().parents[1]))
+
+from hsserver import powerlog  # noqa: E402
+from hsserver.importer import Refused, import_file  # noqa: E402
+
+CREATE = b"GameState.DebugPrintPower() - CREATE_GAME"
+COUNT = b"GameState.DebugPrintPowerList() - Count="
+SEED_RE = re.compile(rb"tag=(?:GAME_SEED|2042) value=(\d+)")
+LOST = ("refused", "unreadableGame")
+
+
+def other_mode(first: bytes) -> list[bytes]:
+    """The start of a ranked game, at the time of the log's first line. The client learns the opponent's name after it
+    printed the header."""
+    at = first[: first.index(b" ", 2) + 1]
+    power = at + b"GameState.DebugPrintPower() - "
+    head = at + b"GameState.DebugPrintGame() - "
+    account = b"GameAccountId=[hi=144115198130930503 lo=%d]\n"
+    return [at + b"GameState.DebugPrintPowerList() - Count=1\n", power + b"CREATE_GAME\n",
+            power + b"    GameEntity EntityID=1\n", power + b"        tag=CARDTYPE value=GAME\n",
+            power + b"    Player EntityID=2 PlayerID=1 " + account % 5, power + b"        tag=PLAYER_ID value=1\n",
+            power + b"    Player EntityID=3 PlayerID=2 " + account % 6, power + b"        tag=PLAYER_ID value=2\n",
+            head + b"BuildNumber=1\n", head + b"GameType=GT_RANKED\n", head + b"FormatType=FT_STANDARD\n",
+            head + b"ScenarioID=2\n", head + b"PlayerID=1, PlayerName=Player#1\n",
+            head + b"PlayerID=2, PlayerName=UNKNOWN HUMAN PLAYER\n",
+            at + b"GameState.DebugPrintPowerList() - Count=1\n",
+            power + b"TAG_CHANGE Entity=Opponent#2 tag=TIMEOUT value=75 \n"]
+
+
+class Work:
+    def __init__(self, folder: Path, mtime: tuple[int, int]) -> None:
+        self.folder, self.mtime, self.n = folder, mtime, 0
+
+    def write(self, lines: list[bytes]) -> Path:
+        self.n += 1
+        folder = self.folder / str(self.n)
+        folder.mkdir()
+        log = folder / "Power.log"
+        log.write_bytes(b"".join(lines))
+        os.utime(log, ns=self.mtime)  # a log without a dated folder is dated by its write time
+        return log
+
+    def imported(self, log: Path) -> tuple[dict[str, bytes], list[tuple[str, str]]]:
+        """The games stored (id: content), and the answers that aren't "imported"."""
+        into = log.parent / "Imported"
+        into.mkdir()
+        with contextlib.redirect_stderr(io.StringIO()):
+            try:
+                rows = import_file(log, into, [])
+            except Refused as e:
+                rows = [e.row()]
+        games = {f.name: gzip.decompress(f.read_bytes()) for f in into.glob("*.jsonl.gz")}
+        return games, [(r["result"], r.get("code", "")) for r in rows if r["result"] != "imported"]
+
+
+def main() -> int:
+    ap = argparse.ArgumentParser()
+    ap.add_argument("log", type=Path)
+    args = ap.parse_args()
+    lines = args.log.read_bytes().splitlines(keepends=True)
+    st = args.log.stat()
+    failed = 0
+    with tempfile.TemporaryDirectory(prefix="hsrw-damage-") as tmp:
+        work = Work(Path(tmp), (st.st_atime_ns, st.st_mtime_ns))
+        whole, others = work.imported(work.write(lines))
+        ids = sorted(whole)
+        if len(ids) < 2:
+            print("the log needs two or more Battlegrounds games")
+            return 2
+        seeds = [re.search(r"_log(\d+)\.", x).group(1).encode() for x in ids]
+
+        starts = [i for i, x in enumerate(lines) if CREATE in x] + [len(lines)]
+
+        def seed_in(i: int, z: int) -> bytes | None:
+            return next((m.group(1) for x in lines[i:z] if (m := SEED_RE.search(x))), None)
+
+        spans = {seed_in(i, z): (i, z) for i, z in zip(starts, starts[1:])}  # a game taken up again: its last part
+
+        def at(game: int, what: bytes) -> int:
+            """The first line holding what in the second half of that game."""
+            i, z = spans[seeds[game]]
+            return next(k for k in range((i + z) // 2, z) if what in lines[k])
+
+        def changed(i: int, line: bytes | None) -> list[bytes]:
+            return lines[:i] + ([] if line is None else [line]) + lines[i + 1:]
+
+        middle = at(0, COUNT)
+        hit = max(range(1, len(ids)), key=lambda k: spans[seeds[k]][1] - spans[seeds[k]][0])  # the game damaged
+        rest = [x for x in ids if x != ids[hit]]
+        change = at(hit, b"GameState.DebugPrintPower() -     TAG_CHANGE")
+        option = at(hit, b" type=POWER ")
+        start = spans[seeds[0]][0] - 1  # its Count= line
+        later = [x for x in ids if spans[seeds[ids.index(x)]][0] > middle]
+
+        # (what, the log, the games that must come out as from the whole log, ones that may differ, the other answers)
+        cases = [
+            ("a ranked game before", other_mode(lines[0]) + lines, ids, [], others),
+            ("only a ranked game", other_mode(lines[0]), [], [], [("refused", "noBgInLog")]),
+            ("starts in the middle of a game", lines[middle:], later, [], others),
+            ("starts at a game's first line", lines[starts[0]:], ids, [], others),
+            ("an entry of an unknown kind", changed(change, lines[change].replace(b"TAG_CHANGE", b"NEW_THING")),
+             rest, [ids[hit]], others),
+            ("a line lost", changed(change, None), rest, [], others + [LOST]),
+            ("an option of an unknown type", changed(option, lines[option].replace(b"type=POWER", b"type=NEW_ONE")),
+             rest, [], others + [LOST]),
+            ("a game's start damaged", changed(spans[seeds[hit]][0] + 1, None), rest, [], others + [LOST]),
+            ("only the middle of a game", lines[middle: spans[seeds[0]][1] - 1], [], [], [("refused", "unreadableLog")]),
+            ("only a damaged game", lines[start: middle] + lines[middle + 1: spans[seeds[0]][1] - 1], [], [],
+             [("refused", "unreadableLog")]),
+        ]
+        for what, log, same, differ, answers in cases:
+            path = work.write(log)
+            got, other = work.imported(path)
+            problems = [f"{x} missing" for x in same + differ if x not in got]
+            problems += [f"{x} differs" for x in same if x in got and got[x] != whole[x]]
+            problems += [f"{x} not expected" for x in got if x not in same + differ]
+            if sorted(other) != sorted(answers):
+                problems.append(f"answered {other}, expected {answers}")
+            try:
+                powerlog.parse([path], strict=True)
+                problems.append("--strict read it")
+            except Exception:  # noqa: BLE001
+                pass
+            failed += bool(problems)
+            print(f"{'FAIL' if problems else 'ok  '} {what}: {len(got)} of {len(ids)} games"
+                  + "".join(f"\n       {p}" for p in problems[:4]), flush=True)
+            shutil.rmtree(path.parent)
+    print("all as expected" if not failed else f"{failed} wrong")
+    return 1 if failed else 0
+
+
+if __name__ == "__main__":
+    sys.exit(main())

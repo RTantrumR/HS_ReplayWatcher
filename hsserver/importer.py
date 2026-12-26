@@ -16,9 +16,9 @@ trusted or copied as it is:
   handshake's machine details blanked, as hsserver.share does), then catalogued with the catalog's own reader: it
   must be a Battlegrounds game with a watched player, and every card id its row shows must be a plain card id.
 A Power.log (the client's text log) is size-capped and converted (hsserver.powerlog); its games then go through
-the same checks. Prints one JSON line per result: {"file", "result": imported|exists|refused, "code", "detail",
-"reason"} (reason: the English text of the code, with the detail in it) and for a
-game read, "id", "hero" (card id), "place", "start" ("YYYY-MM-DD HH:MM").
+the same checks, and a game in it that can't be read is refused by itself. Prints one JSON line per result:
+{"file", "result": imported|exists|refused, "code", "detail", "reason"} (reason: the English text of the code, with
+the detail in it) and for a game read, "id", "hero" (card id), "place", "start" ("YYYY-MM-DD HH:MM").
 """
 from __future__ import annotations
 
@@ -337,26 +337,35 @@ def import_log(path: Path, into: Path, known: list[Path]) -> list[dict]:
         # The converter prints its progress; stdout carries only the results here.
         with contextlib.redirect_stdout(sys.stderr):
             try:
-                games, _ = powerlog.parse([path])
+                games, parser = powerlog.parse([path])
             except Exception:  # noqa: BLE001
                 raise Refused("unreadableLog") from None
+            for d in parser.dropped:
+                print(f"{d.header.get('GameType', 'game')} at {d.where} can't be read")
             enums_build = powerlog.Enums().build
         results = []
         for g in games:
-            if not g.is_battlegrounds or not g.local_player:
-                continue
-            with contextlib.redirect_stdout(sys.stderr):
-                out = powerlog.write_game(g, work, enums_build)
-            if out is None:
+            if not g.is_battlegrounds:
                 continue
             try:
+                if not g.local_player:
+                    raise Refused("notBattlegrounds")  # no single player whose game it is
+                try:
+                    with contextlib.redirect_stdout(sys.stderr):
+                        out = powerlog.write_game(g, work, enums_build)
+                except Exception:  # noqa: BLE001 - this game can't be stored; the others can
+                    raise Refused("unreadableGame") from None
+                if out is None:
+                    continue
                 r = import_recording(out, into, known, True)
             except Refused as e:
                 r = e.row()
             results.append(r)
+        lost = [Refused("unreadableGame").row() for d in parser.dropped if not d.is_other_mode]
         if not results:
-            raise Refused("noBgInLog")
-        return results
+            # "No Battlegrounds game" only when the log's games are known to be of other modes.
+            raise Refused("unreadableLog" if lost or not (games or parser.dropped) else "noBgInLog")
+        return results + lost
     finally:
         shutil.rmtree(work, ignore_errors=True)
 
