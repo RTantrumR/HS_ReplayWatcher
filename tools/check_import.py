@@ -4,11 +4,13 @@
 
 Each real recording is imported into a scratch folder, then its hsserver.share copy (the file a player sends), then
 the same id again (already there). A lobby mate's recording of the same match can carry the same name: it must be
-stored beside the first one, and be already there the next time. From the first recording, files are made that a hostile sender could send, and
-each must be refused with its reason: an unknown field, an unknown line kind, bad base64, a wrong length, a
-protocol field the game doesn't have, a cut body, a control character in a card's name, a card id that would
-break the rows file, a game that isn't Battlegrounds, an unknown note, the connection not first, a gzip bomb, a
-damaged gzip, and bytes that are no replay at all. Exit code 1 on any wrong result.
+stored beside the first one, and be already there the next time.
+
+From the first recording, files are made that a hostile sender could send, and each must be refused with its reason,
+in little time: an unknown field, an unknown line kind, bad base64, a wrong length, a protocol field the game doesn't
+have, a cut body, a number of 512 KB, a control character in a card's name, a card id that would break the rows file,
+a game that isn't Battlegrounds, an unknown note, the connection not first, a gzip bomb, a damaged gzip, and bytes
+that are no replay at all. Exit code 1 on any wrong result.
 """
 from __future__ import annotations
 
@@ -19,6 +21,7 @@ import json
 import os
 import sys
 import tempfile
+import time
 from pathlib import Path
 
 sys.path.insert(0, str(Path(__file__).resolve().parents[1]))
@@ -30,6 +33,7 @@ from hsserver.share import share  # noqa: E402
 
 POWER_HISTORY = 19
 GAME_SEED = 2042
+MAX_SECONDS = 10  # for one refusal: a file that keeps the importer busy is no better than one let in
 
 
 def lines_of(path: Path) -> list[dict]:
@@ -112,6 +116,8 @@ def hostile(lines: list[dict], work: Path) -> list[tuple[str, Path, str]]:
     case("protocol field the game hasn't", lines[:p] + [with_body(pkt, body + b"\xf8\x06\x01")] + lines[p + 1:],
          "protocol")
     case("cut body", lines[:p] + [with_body(pkt, body[:-3])] + lines[p + 1:], "decode")
+    case("a number without an end", lines[:p] + [with_body(pkt, b"\x08" + b"\xff" * (1 << 19) + b"\x01")] + lines[p + 1:],
+         "decode")
     case("control character in a name", renamed_entities(lines, "BG_\x01X"), "odd text")
     case("card id breaking the rows", renamed_entities(lines, "TB_BaconShop_HERO_01|0|0"), "card id")
     case("not Battlegrounds", [{**lines[0], "nextGameType": "GT_RANKED"}] + lines[1:], "Battlegrounds")
@@ -175,10 +181,12 @@ def main() -> int:
             failed += not ok
             print(f"{'ok' if ok else 'FAIL'} {what}: {r['result']} ({r['id']})")
         for name, path, expect in hostile(lines_of(sample), work):
+            started = time.perf_counter()
             got, why = result(path, tmp / "hostile")
-            ok = got == "refused" and expect.lower() in why.lower()
+            took = time.perf_counter() - started
+            ok = got == "refused" and expect.lower() in why.lower() and took < MAX_SECONDS
             failed += not ok
-            print(f"{'ok' if ok else 'FAIL'} {name}: {got} ({why})")
+            print(f"{'ok' if ok else 'FAIL'} {name}: {got} ({why}) in {took:.1f} s")
     print("all as expected" if not failed else f"{failed} wrong")
     return 1 if failed else 0
 

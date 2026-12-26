@@ -61,6 +61,8 @@ def _read_varint(buf: bytes, pos: int) -> tuple[int, int]:
         if not b & 0x80:
             return result, pos
         shift += 7
+        if shift == 70:  # 64 bits take ten bytes at most; a longer one's time grows with the square of its length
+            raise ValueError("varint too long")
 
 
 def _signed64(v: int) -> int:
