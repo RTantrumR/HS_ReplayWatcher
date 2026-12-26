@@ -21,7 +21,9 @@ A combat block (combatblocks) is "attack" <attacker> [on <defender>], "deaths", 
 from __future__ import annotations
 
 import re
+from bisect import bisect_right
 from dataclasses import dataclass
+from itertools import accumulate
 
 from .gamestate import GameState
 from .proto import decode
@@ -58,6 +60,7 @@ def label_points(data) -> list[Label]:
     for k, end in enumerate(data.action_ends):
         click_at_point[end] = k
     combat_starts = {s for s, _ in data.combats}
+    reached = list(accumulate((p[0] for p in plan), max))  # the latest time in the plan up to each packet
 
     gs = GameState()
     options: dict[int, dict] = {}
@@ -104,7 +107,7 @@ def label_points(data) -> list[Label]:
             labels.append(_label_choice(gs, decode("PegasusGame.ChooseEntities", body), choices))
         else:
             labels.append(_label_option(gs, decode("PegasusGame.ChooseOption", body), options,
-                                        _answer_block(data, click_vt, point.vt)))
+                                        _answer_block(data, bisect_right(reached, click_vt), click_vt, point.vt)))
     return labels
 
 
@@ -113,10 +116,11 @@ def _card(gs: GameState, eid: int | None) -> str:
     return e.card_id if e else ""
 
 
-def _answer_block(data, click_vt: float, end_vt: float) -> dict | None:
-    """First block (PowerStart) the server answered the click with."""
+def _answer_block(data, first: int, click_vt: float, end_vt: float) -> dict | None:
+    """First block (PowerStart) the server answered the click with; first: the first plan packet after the click."""
     from .replay import POWER_HISTORY
-    for i, (rel, ptype, _, _) in enumerate(data.plan):
+    for i in range(first, len(data.plan)):
+        rel, ptype, _, _ = data.plan[i]
         if rel <= click_vt:
             continue
         if rel > end_vt:
