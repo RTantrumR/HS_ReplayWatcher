@@ -99,7 +99,8 @@ namespace HsPuzzleBridge
                 "The language of the plugin's own texts. Empty: the game's language (Russian gets English). A client locale " +
                 "code (deDE, frFR, esES, esMX, ptBR, itIT, plPL, jaJP, koKR, zhCN, zhTW, thTH, enUS) forces that one.");
             FrameProbe = Config.Bind("Debug", "FrameProbe", false,
-                "Log every frame over 40 ms during a replay or on the Replays page, with the time each part of the plugin took (dev tool).");
+                "Log every frame over 40 ms during a replay or on the Replays page, with the time each part of the plugin took, and " +
+                "once a second, everywhere, the plugin's mean time a frame (dev tool).");
 
             ReplayLibrary.LeaveDesktop();
             Patches.Apply(Info.Metadata.GUID);
@@ -192,6 +193,7 @@ namespace HsPuzzleBridge
             }
             // Frame probe: how long each part takes, logged for slow frames where the plugin is at work.
             _probe.Length = 0;
+            _probeTotalMs = 0;
             Probe("server", LocalServer.Update);
             Probe("control", ReplayControl.Update);
             Probe("library", ReplayLibrary.Update);
@@ -218,22 +220,20 @@ namespace HsPuzzleBridge
             bool watched = ReplaySpeed.InLocalGame || ReplaysUi.PageShown;
             if (frameMs > 40f && watched)
                 Log.LogInfo($"Frame {frameMs:0} ms (plugin {_probeTotalMs:0.0} ms:{_probe})");
-            // Once a second: how the frames went (count, mean, worst, over 40 ms) and the page's active rows.
-            if (watched)
-            {
-                _secFrames++;
-                _secMs += frameMs;
-                _secMax = Mathf.Max(_secMax, frameMs);
-                if (frameMs > 40f) _secSlow++;
-            }
+            // Once a second: how the frames went (count, mean, worst, over 40 ms), the plugin's share and the page's rows.
+            _secFrames++;
+            _secMs += frameMs;
+            _secMax = Mathf.Max(_secMax, frameMs);
+            _secPluginMs += _probeTotalMs;
+            if (frameMs > 40f) _secSlow++;
             if (Time.unscaledTime - _secStart >= 1f)
             {
-                if (_secFrames > 0)
-                    Log.LogInfo($"Second: {_secFrames} frames, mean {_secMs / _secFrames:0} ms, worst {_secMax:0} ms, " +
-                                $"{_secSlow} over 40 ms; {ReplaysUi.ProbeRows}");
+                Log.LogInfo($"Second: {_secFrames} frames, mean {_secMs / _secFrames:0} ms, worst {_secMax:0} ms, " +
+                            $"{_secSlow} over 40 ms; plugin {_secPluginMs / _secFrames:0.000} ms a frame; {ReplaysUi.ProbeRows}");
                 _secStart = Time.unscaledTime;
                 _secFrames = _secSlow = 0;
                 _secMs = _secMax = 0f;
+                _secPluginMs = 0;
             }
         }
 
@@ -242,11 +242,10 @@ namespace HsPuzzleBridge
 
         private static readonly System.Text.StringBuilder _probe = new System.Text.StringBuilder();
         private static readonly System.Diagnostics.Stopwatch _probeWatch = new System.Diagnostics.Stopwatch();
-        private static double _probeTotalMs;
+        private static double _probeTotalMs, _secPluginMs;
 
         private static void Probe(string name, System.Action part)
         {
-            if (_probe.Length == 0) _probeTotalMs = 0;
             _probeWatch.Restart();
             part();
             double ms = _probeWatch.Elapsed.TotalMilliseconds;
@@ -261,6 +260,7 @@ namespace HsPuzzleBridge
             _probeWatch.Restart();
             PageSlideGuard.LateUpdate();
             double ms = _probeWatch.Elapsed.TotalMilliseconds;
+            _secPluginMs += ms;
             if (ms >= 0.5) Log.LogInfo($"Slide guard {ms:0.0} ms");
         }
 
