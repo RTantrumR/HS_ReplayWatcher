@@ -11,14 +11,14 @@ namespace HsPuzzleBridge
     /// Written as {"kind":"note","text":"block TYPE SOURCE TARGET"} (HistoryBlock.Type and entity ids, as the
     /// PowerStart had them), only in real games and only while a fight is on (BgPhase.InCombat, executed tags). Every
     /// top-level block is noted (also the engine's); the server matches them to its blocks by type and source.
+    /// Top-level as OpenBlocks has it: once the server leaves a block open, usually within the first fights, every
+    /// later block has a parent.
     /// In a replay the same block starts end a paused walk through a combat (ReplaySpeed.OnCombatBlockStart).
     /// </summary>
     [HarmonyPatch(typeof(PowerProcessor), "StartCurrentTaskList")]
     internal static class CombatBlockNote
     {
         public const string Text = "block";
-        private static readonly AccessTools.FieldRef<PowerProcessor, PowerTaskList> Current =
-            AccessTools.FieldRefAccess<PowerProcessor, PowerTaskList>("m_currentTaskList");
 
         private static void Prefix(PowerProcessor __instance)
         {
@@ -26,8 +26,8 @@ namespace HsPuzzleBridge
             {
                 var network = global::Network.Get();
                 if (network == null || !network.IsConnectedToGameServer()) return;
-                var list = Current(__instance);
-                if (list == null || !list.IsStartOfBlock() || list.GetParent() != null || list.IsSubSpellTaskList()) return;
+                var list = __instance.GetCurrentTaskList();
+                if (list == null || !list.IsStartOfBlock() || !OpenBlocks.IsTopLevel(list) || list.IsSubSpellTaskList()) return;
                 if (!BgPhase.InCombat()) return;
                 var start = list.GetBlockStart();
                 if (start == null) return;

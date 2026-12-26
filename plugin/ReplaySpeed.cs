@@ -339,31 +339,38 @@ namespace HsPuzzleBridge
     }
 
     /// <summary>
-    /// The blocks the recorded stream leaves open across packets (a combat's end opens a TRIGGER and a POWER that
+    /// The blocks the server's stream leaves open across packets (a combat's end opens a TRIGGER and a POWER that
     /// later shop packets close; the processor keeps them on m_previousStack): every block of the packets after
     /// them is parsed as their child, though it is an event of its own. A list counts as top-level when its parent
     /// is none or one of those.
+    /// Collected in real games too, for the recorder (<see cref="CombatBlockNote"/>). Only the ids of the open blocks'
+    /// first lists are kept, so a finished game's lists aren't kept alive: each game has a processor of its own, which
+    /// numbers its lists from 1, and the ids of the one before are dropped at the new one's first packet.
     /// </summary>
     [HarmonyPatch(typeof(PowerProcessor), nameof(PowerProcessor.OnPowerHistory))]
     internal static class OpenBlocks
     {
-        private static readonly HashSet<PowerTaskList> Ambient = new HashSet<PowerTaskList>();
-        private static readonly AccessTools.FieldRef<PowerProcessor, Stack<PowerTaskList>> Previous =
-            AccessTools.FieldRefAccess<PowerProcessor, Stack<PowerTaskList>>("m_previousStack");
+        private static readonly HashSet<int> Ambient = new HashSet<int>();
+        private static readonly System.WeakReference Processor = new System.WeakReference(null); // the one Ambient is of
 
         public static bool IsTopLevel(PowerTaskList list)
         {
             var parent = list.GetParent();
-            return parent == null || Ambient.Contains(parent);
+            return parent == null || Ambient.Contains(parent.GetId());
         }
 
-        private static void Postfix(PowerProcessor __instance)
+        private static void Postfix(PowerProcessor __instance, Stack<PowerTaskList> ___m_previousStack)
         {
-            if (!LocalServer.Active) { Ambient.Clear(); return; }
-            var stack = Previous(__instance);
-            if (stack == null) return;
-            if (stack.Count == 0 && !__instance.HasTaskLists()) { Ambient.Clear(); return; }
-            foreach (var list in stack) Ambient.Add(list.GetOrigin());
+            try
+            {
+                if (!ReferenceEquals(Processor.Target, __instance))
+                {
+                    Ambient.Clear();
+                    Processor.Target = __instance;
+                }
+                foreach (var list in ___m_previousStack) Ambient.Add(list.GetOrigin().GetId());
+            }
+            catch (System.Exception e) { Plugin.Log.LogWarning("Open blocks: " + e.Message); }
         }
     }
 
