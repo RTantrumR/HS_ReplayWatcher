@@ -207,14 +207,13 @@ namespace HsPuzzleBridge
             if (turn > 0) SeekPoint(TurnStart(turn));
         }
 
-        /// <summary>A turn's first event, -1 if it has none. A fight belongs to the turn before it, but the server numbers its
-        /// blocks (cb) with the next one, whose TURN it had sent by then: they start no turn.</summary>
-        public static int TurnStart(int turn) => Array.FindIndex(Points, p => p != null && p.Turn == turn && p.Kind != "cb");
+        /// <summary>A turn's first event, -1 if it has none.</summary>
+        public static int TurnStart(int turn) => Array.FindIndex(Points, p => p != null && p.Turn == turn);
 
         /// <summary>A turn on the timeline, with its fight: from its first event to the next turn's.</summary>
         public static Vector2 TurnSpan(int turn)
         {
-            int first = TurnStart(turn), next = Array.FindIndex(Points, p => p != null && p.Turn > turn && p.Kind != "cb");
+            int first = TurnStart(turn), next = Array.FindIndex(Points, p => p != null && p.Turn > turn);
             return new Vector2(first >= 0 ? Points[first].Ms : 0f, next >= 0 ? Points[next].Ms : EndMs);
         }
 

@@ -309,7 +309,7 @@ class ReplayData:
         # Never rewind before the hero pick has resolved: the hero screen can't be reopened.
         self.rewind_floor = self.action_ends[0] if self.action_ends else 0.0
         # The turns the player highlighted -> when; only those the timeline has.
-        turns = {p.turn for p in self.points if p.kind != "combat block"}
+        turns = {p.turn for p in self.points}
         self.highlights = {turn: ms - t0 for turn, ms in highlights(rec).items() if turn in turns}
         self.back_landing = self._back_landings()
         log.info("%d actions, %d combats -> %d replay points", len(self.actions), len(self.combats), len(self.points))
@@ -336,7 +336,8 @@ class ReplayData:
     def _block_points(self) -> list[Point]:
         """A point per visible block of each combat's fight (see combatblocks), inside the combat's span on the
         timeline: where the original client began showing it (the recorder's block notes, matched in order by type
-        and source) when every block of that combat has one, else spread evenly after the boards swap in."""
+        and source) when every block of that combat has one, else spread evenly after the boards swap in. They have the
+        fight's own turn: the server sends the next turn right after the fight, long before the client shows its blocks."""
         out = []
         notes = self._block_notes()
         spans = [(k, start, end, resume.point) for k, ((start, end), resume)
@@ -362,7 +363,7 @@ class ReplayData:
                 vt = recorded[n] if recorded else start + lead + step * n
                 if k is not None:
                     self.block_combat[b.plan_index] = k
-                out.append(Point(vt, "combat block", self.turn_at(vt), cut=b.plan_index, block=j))
+                out.append(Point(vt, "combat block", self.turn_at(start), cut=b.plan_index, block=j))
         return out
 
     def _match_block_notes(self, mine: list[int], notes: list[tuple[float, int, int]]) -> list[float] | None:
