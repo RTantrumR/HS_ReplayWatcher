@@ -669,9 +669,6 @@ namespace HsPuzzleBridge
             return d;
         }
 
-        private static int Int(Dictionary<string, string> d, string key) =>
-            d.TryGetValue(key, out string v) ? ParseInt(v) ?? 0 : 0;
-
         private static int? ParseInt(string s) =>
             int.TryParse(s, NumberStyles.Integer, CultureInfo.InvariantCulture, out int v) ? v : (int?)null;
     }

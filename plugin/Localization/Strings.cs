@@ -65,15 +65,6 @@ namespace HsPuzzleBridge.Localization
         /// <summary>Forget the loaded catalog (the language changed).</summary>
         public static void Reset() => _loadedFor = null;
 
-        /// <summary>The English keys the loaded language lacks (a diagnostic).</summary>
-        public static List<string> Missing()
-        {
-            Ensure();
-            var missing = new List<string>();
-            foreach (var k in _en.Keys) if (!_active.ContainsKey(k)) missing.Add(k);
-            return missing;
-        }
-
         private static string Format(string text, object[] args)
         {
             if (args == null || args.Length == 0) return text;

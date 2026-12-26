@@ -87,56 +87,6 @@ namespace HsPuzzleBridge
                                $"{lit} lit again, {slides} tween(s) stopped:{report}");
         }
 
-        /// <summary>Diagnosing tiles drawn out of the sorted order: every leaderboard manager in the scene (which one
-        /// Get() returns), and per team of Get()'s list: player, world z of the team and of its tile, the iTweens on
-        /// the team, active.</summary>
-        private static string Detail()
-        {
-            var managers = Resources.FindObjectsOfTypeAll<PlayerLeaderboardManager>().Where(o => o.gameObject.scene.IsValid()).ToArray();
-            var board = PlayerLeaderboardManager.Get();
-            var sb = new System.Text.StringBuilder();
-            sb.Append($"{managers.Length} manager(s)");
-            foreach (var m in managers)
-                sb.Append($" [{m.GetInstanceID()}{(m == board ? " Get" : "")} active={m.isActiveAndEnabled}]");
-            if (board == null) return sb.ToString();
-            var teams = Traverse.Create(board).Field("m_teams").GetValue<System.Collections.Generic.List<PlayerLeaderboardTeam>>();
-            sb.Append($"; {teams?.Count ?? 0} team(s) in list order:");
-            if (teams != null)
-                foreach (var team in teams)
-                {
-                    var tile = board.GetAllTiles().FirstOrDefault(t => t.Team == team);
-                    sb.Append($" p{tile?.Entity?.GetTag(GAME_TAG.PLAYER_ID)} team#{team.GetInstanceID()} z={team.transform.position.z:0.000}" +
-                              $" tile z={(tile != null ? tile.transform.position.z : float.NaN):0.000}" +
-                              $" tweens={iTween.Count(team.gameObject)}/{team.GetComponents<iTween>().Length}" +
-                              $"{(team.gameObject.activeInHierarchy ? "" : " inactive")};");
-                }
-            var allTeams = Resources.FindObjectsOfTypeAll<PlayerLeaderboardTeam>().Where(o => o.gameObject.scene.IsValid()).ToArray();
-            sb.Append($" teams in scene {allTeams.Length}");
-            return sb.ToString();
-        }
-
-        /// <summary>The leaderboard top to bottom as drawn: player, place, health (for the log).</summary>
-        internal static string DrawnOrder()
-        {
-            var board = PlayerLeaderboardManager.Get();
-            if (board == null) return "none";
-            return string.Join(" ", board.GetAllTiles()
-                .Where(t => t.Entity != null && t.Team != null)
-                .OrderByDescending(t => t.Team.transform.position.z)
-                .Select(t => $"p{t.Entity.GetTag(GAME_TAG.PLAYER_ID)}#{t.Entity.GetRealTimePlayerLeaderboardPlace()}:{t.Entity.GetRealTimeRemainingHP()}hp"));
-        }
-
-        private static IEnumerator LogDrawnOrderLater()
-        {
-            yield return new WaitForSecondsRealtime(2f);
-            try
-            {
-                Plugin.Log.LogInfo("Leaderboard 2 s after the rewind, top to bottom: " + DrawnOrder());
-                Plugin.Log.LogInfo("Leaderboard detail: " + Detail());
-            }
-            catch (System.Exception e) { Plugin.Log.LogWarning("Leaderboard order: " + e.Message); }
-        }
-
         private static IEnumerator Apply()
         {
             yield return new WaitForSecondsRealtime(SettleSeconds);
@@ -183,7 +133,6 @@ namespace HsPuzzleBridge
                 }
             }
             catch (System.Exception e) { Plugin.Log.LogWarning("Leaderboard refresh after rewind: " + e.Message); }
-            Plugin.Instance.StartCoroutine(LogDrawnOrderLater());
 
             try
             {
@@ -243,23 +192,5 @@ namespace HsPuzzleBridge
 
         private static readonly AccessTools.FieldRef<TurnStartManager, bool> TwoScoopsDisplayed =
             AccessTools.FieldRefAccess<TurnStartManager, bool>("m_twoScoopsDisplayed");
-    }
-
-    /// <summary>Local replay: each stock leaderboard layout, with the order it leaves (diagnosing the order after
-    /// jumps).</summary>
-    [HarmonyPatch(typeof(PlayerLeaderboardManager), nameof(PlayerLeaderboardManager.UpdateLayout))]
-    internal static class LogLeaderboardLayout
-    {
-        private static void Postfix(bool animate)
-        {
-            if (!ReplaySpeed.InLocalGame) return;
-            try
-            {
-                var caller = new System.Diagnostics.StackFrame(2).GetMethod();
-                Plugin.Log.LogInfo($"Leaderboard UpdateLayout(animate {animate}) from {caller?.DeclaringType?.Name}.{caller?.Name}: " +
-                                   AfterRewindFixups.DrawnOrder());
-            }
-            catch (System.Exception e) { Plugin.Log.LogWarning("Leaderboard layout log: " + e.Message); }
-        }
     }
 }
