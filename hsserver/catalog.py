@@ -287,12 +287,17 @@ def parse_row(line: str) -> Game | None:
         return None
 
 
-def _seeds(folder: Path) -> list[Game]:
+def _read_rows(path: Path) -> dict[str, Game]:
+    """The games of a rows file by id (none when it is missing or damaged)."""
     try:
-        text = (folder / SEED_NAME).read_text(encoding="utf-8")
-    except OSError:
-        return []
-    return [g for g in map(parse_row, text.splitlines()) if g]
+        text = path.read_text(encoding="utf-8")
+    except (OSError, ValueError):
+        return {}
+    return {g.id: g for g in map(parse_row, text.splitlines()) if g}
+
+
+def _seeds(folder: Path) -> list[Game]:
+    return list(_read_rows(folder / SEED_NAME).values())
 
 
 def _read_cache(folder: Path) -> dict[str, dict]:
@@ -336,16 +341,20 @@ def scan(folder: str | Path, keep: int | None = None, seed: dict[str, dict] | No
     left alone long enough that no reconnect will carry it on. With keep, the recordings of all but the newest
     keep games are deleted (made-up seed rows aren't files and don't count). seed is another folder's cache
     (the recordings' one, for the saved folder): a file copied from there, same name, size and write time, is
-    known without decoding."""
+    known without decoding. The newest are read first, and every game read is written down at once, beside what was
+    listed before: a scan that is cut off (the PC turned off) keeps its work, and the games just played come first."""
     folder = Path(folder)
-    cache_path = folder / CACHE_NAME
     files = _read_cache(folder)
+    before = _read_rows(folder / ROWS_NAME)
     fresh: dict[str, dict] = {}
     games: list[Game] = []
     paths: dict[str, Path] = {}
-    for path in recordings(folder):
+    waiting = recordings(folder)  # oldest first
+    while waiting:
+        path = waiting.pop()
+        was = files.get(path.name) or (seed or {}).get(path.name)
         try:
-            path, known = _catalogue(path, files.get(path.name) or (seed or {}).get(path.name))
+            path, known = _catalogue(path, was)
             game = Game(**known["game"]) if known["game"] else None
         except Exception as e:  # whatever is wrong with one recording, the others are listed
             log.warning("skipping %s: %s: %s", path.name, type(e).__name__, e)
@@ -354,6 +363,10 @@ def scan(folder: str | Path, keep: int | None = None, seed: dict[str, dict] | No
         if game:
             games.append(game)
             paths[game.id] = path
+        if known != was:
+            _write_cache(folder, fresh | {p.name: files[p.name] for p in waiting if p.name in files})
+            _write_rows(folder / ROWS_NAME,
+                        games + [before[i] for i in map(game_id, waiting) if i in before] + _seeds(folder))
     if keep is not None and keep > 0:
         games.sort(key=lambda g: g.id, reverse=True)
         kept = games[:keep]
@@ -366,20 +379,25 @@ def scan(folder: str | Path, keep: int | None = None, seed: dict[str, dict] | No
                 log.warning("could not delete %s: %s", paths[g.id].name, e)
                 kept.append(g)
         games = kept
-    if fresh != files:
-        try:
-            cache_path.write_text(json.dumps({"version": CACHE_VERSION, "files": fresh}, indent=1), encoding="utf-8")
-        except OSError as e:
-            log.warning("could not write %s: %s", cache_path, e)
+    _write_cache(folder, fresh)
     games += _seeds(folder)
     games.sort(key=lambda g: g.id, reverse=True)
     _write_rows(folder / ROWS_NAME, games)
     return games
 
 
+def _write_cache(folder: Path, files: dict[str, dict]) -> None:
+    _write(folder / CACHE_NAME, json.dumps({"version": CACHE_VERSION, "files": dict(sorted(files.items()))}, indent=1))
+
+
 def _write_rows(path: Path, games: list[Game]) -> None:
-    """The rows file, replaced whole (the plugin reads it at any moment, and writes it itself when a game is saved)."""
-    data = "\n".join(row(g) for g in games).encode("utf-8")
+    _write(path, "\n".join(row(g) for g in sorted(games, key=lambda g: g.id, reverse=True)))
+
+
+def _write(path: Path, text: str) -> None:
+    """One of the folder's own files, replaced whole if it changed (the plugin reads the rows at any moment, and writes
+    them itself when a game is saved)."""
+    data = text.encode("utf-8")
     try:
         if not path.is_file() or path.read_bytes() != data:
             tmp = path.with_name(path.name + ".tmp")

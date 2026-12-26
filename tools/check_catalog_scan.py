@@ -171,6 +171,47 @@ def check_rows_file(base: Path, root: Path, old: Path | None) -> list[str]:
     return problems
 
 
+def check_cut_off(base: Path, root: Path, old: Path | None) -> list[str]:
+    """A scan cut off keeps the games it had read, the newest first, and what was listed before."""
+    problems = []
+    real, read = catalog.read_game, []
+
+    class Cut(BaseException):
+        pass
+
+    def one_only(path):
+        if read:
+            raise Cut
+        read.append(recording.game_id(path))
+        return real(path)
+
+    for name, fresh in (("a first scan", True), ("a scan with a new cache version", False)):
+        f = Folder(base, root, f"cut{fresh}", fresh)
+        if not fresh:
+            shutil.copy2(base / catalog.ROWS_NAME, f.path)
+            (f.path / catalog.CACHE_NAME).unlink()
+        read.clear()
+        catalog.read_game = one_only
+        try:
+            catalog.scan(f.path)
+        except Cut:
+            pass
+        finally:
+            catalog.read_game = real
+        want = f.good[:1] if fresh else f.good
+        if listed(f.path) != want:
+            problems.append(f"{name}, cut off after {read}: listed {listed(f.path)}, not {want}")
+        again: list[str] = []
+        catalog.read_game = lambda path: again.append(recording.game_id(path)) or real(path)
+        try:
+            ids, _, error = scan(f.path)
+        finally:
+            catalog.read_game = real
+        if error or ids != f.good or sorted(again) != sorted(set(f.good) - set(read)):
+            problems.append(f"{name}: the next scan read {again} and listed {ids}; {error}")
+    return problems
+
+
 def main() -> int:
     ap = argparse.ArgumentParser(description=__doc__, formatter_class=argparse.RawDescriptionHelpFormatter)
     ap.add_argument("recordings", nargs="+", type=Path)
