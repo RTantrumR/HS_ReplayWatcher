@@ -433,7 +433,7 @@ namespace HsPuzzleBridge
                 PickSavedDir(() => Save(id));
                 return;
             }
-            string recent = ReplayLibrary.RecordingIn(Plugin.Recordings, id);
+            string recent = ReplayLibrary.RecordingOf(ReplayLibrary.Recent, id);
             string src = recent ?? ReplayLibrary.RecordingIn(ReplayLibrary.ImportedDir, id);
             if (src == null) { Plugin.Log.LogWarning("Replays: no recording to save for " + id); return; }
             string dst = Path.Combine(ReplayLibrary.SavedDir, Path.GetFileName(src));

@@ -25,10 +25,11 @@ RESCAN_AFTER_S = 5.0
 
 
 class Library:
-    def __init__(self, folder: Path, saved: Path | None = None, logs: Path | None = None):
+    def __init__(self, folder: Path, saved: Path | None = None, logs: Path | None = None, fallback: Path | None = None):
         self.folder = folder
         self.saved = saved  # the player's saved games (the Replays page's Saved list), also loadable by id
         self.logs = logs  # games converted from Power.log (the Replays page's Logs list), also loadable by id
+        self.fallback = fallback  # where games are recorded while folder can't be written to, also loadable by id
         self.games: list[Game] = []
         self.scanned_at = 0.0
         self.scanning = False
@@ -90,7 +91,7 @@ class Library:
             return self.status()
         path = None
         if Path(game_id).name == game_id:
-            for folder in (self.folder, self.saved, self.logs):
+            for folder in (self.folder, self.fallback, self.saved, self.logs):
                 path = find(folder, game_id) if folder else None
                 if path:
                     break

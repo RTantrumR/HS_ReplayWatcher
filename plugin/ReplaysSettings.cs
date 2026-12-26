@@ -2,7 +2,6 @@ using HsPuzzleBridge.Localization;
 using System;
 using System.Collections.Generic;
 using System.IO;
-using System.Linq;
 using HarmonyLib;
 using Hearthstone.UI;
 using UnityEngine;
@@ -24,8 +23,8 @@ namespace HsPuzzleBridge
         private static readonly Dictionary<ReplayLibrary.View, KeyValuePair<int, string>> _sizes =
             new Dictionary<ReplayLibrary.View, KeyValuePair<int, string>>(); // view -> (its Version, the text)
 
-        /// <summary>Real games on the page (the made-up rows of tools/seed_catalog.py aren't files).</summary>
-        internal static int RealGames => ReplayLibrary.Recent.Entries.Count(e => !e.Id.Contains("_seed"));
+        /// <summary>The games that count for Library.KeepGames (not the made-up rows of tools/seed_catalog.py).</summary>
+        internal static int RealGames => ReplayLibrary.RecentIds.Count;
 
         private static void CreateStrip()
         {
@@ -268,17 +267,15 @@ namespace HsPuzzleBridge
         private static string ViewSize(ReplayLibrary.View view)
         {
             if (_sizes.TryGetValue(view, out var known) && known.Key == view.Version) return known.Value;
-            string folder = ReplayLibrary.FolderOf(view);
             int games = 0;
             long bytes = 0;
-            if (folder != null)
-                foreach (var e in view.Entries)
-                {
-                    string path = ReplayLibrary.RecordingIn(folder, e.Id);
-                    if (path == null) continue; // a seeded row, or a file gone since the scan
-                    try { bytes += new FileInfo(path).Length; games++; }
-                    catch (Exception ex) { Plugin.Log.LogDebug("Replays size: " + ex.Message); }
-                }
+            foreach (var e in view.Entries)
+            {
+                string path = ReplayLibrary.RecordingOf(view, e.Id);
+                if (path == null) continue; // a seeded row, or a file gone since the scan
+                try { bytes += new FileInfo(path).Length; games++; }
+                catch (Exception ex) { Plugin.Log.LogDebug("Replays size: " + ex.Message); }
+            }
             double mb = bytes / (1024.0 * 1024.0);
             string text = games == 0 ? null : Strings.N("page.size", games, Texts.Number(mb, mb < 10 ? "0.0" : "0"));
             _sizes[view] = new KeyValuePair<int, string>(view.Version, text);

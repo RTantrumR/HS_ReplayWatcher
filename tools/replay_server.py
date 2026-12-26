@@ -33,6 +33,8 @@ def main() -> None:
     ap.add_argument("recording", nargs="?", help="a recording to load at start (default: library mode only)")
     ap.add_argument("--recordings", default=str(Path(__file__).resolve().parents[1] / "recordings"),
                     help="folder served as the library (default: the repo's recordings/)")
+    ap.add_argument("--fallback", help="where games are recorded while the recordings folder can't be written to: "
+                                       "games there can be loaded too")
     ap.add_argument("--saved", help="the saved games' folder: games there can be loaded too")
     ap.add_argument("--logs", help="the folder of games converted from Power.log: games there can be loaded too")
     ap.add_argument("--host", default="127.0.0.1")
@@ -51,7 +53,8 @@ def main() -> None:
         library.preload(path)
     else:
         library = Library(Path(args.recordings).resolve(), Path(args.saved).resolve() if args.saved else None,
-                          Path(args.logs).resolve() if args.logs else None)
+                          Path(args.logs).resolve() if args.logs else None,
+                          Path(args.fallback).resolve() if args.fallback else None)
     if args.parent_pid:
         threading.Thread(target=exit_with_parent, args=(args.parent_pid,), daemon=True).start()
     try:

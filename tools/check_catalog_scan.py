@@ -9,6 +9,7 @@ scan makes of the same recordings. Two or three short games are enough.
 from __future__ import annotations
 
 import argparse
+import asyncio
 import gzip
 import json
 import logging
@@ -24,6 +25,7 @@ from pathlib import Path
 sys.path.insert(0, str(Path(__file__).resolve().parents[1]))
 
 from hsserver import catalog, recording  # noqa: E402
+from hsserver.library import Library  # noqa: E402
 
 BAD = "20990101_000000_game9"  # the damaged file's id: the newest, so nothing hides behind the good games
 
@@ -357,6 +359,45 @@ def check_keep(base: Path, root: Path, old: Path | None) -> list[str]:
     os.utime(path, (1.6e9, 1.6e9))
     if recording.compress(path).stat().st_mtime != 1.6e9:
         problems.append("compressing a recording changed its write time")
+    return problems
+
+
+def check_fallback(base: Path, root: Path, old: Path | None) -> list[str]:
+    """While the recordings folder refuses writes, its new games and those of the fallback folder are all listed."""
+    good = recording.recordings(base)[0].read_bytes()
+    f, g = Folder(base, root, "refuses"), Folder(base, root, "fallback", fresh=True)
+    for path in recording.recordings(g.path):
+        path.unlink()
+    scan(f.path)
+    f.put(BAD + ".jsonl.gz", good)  # recorded there just before
+    ids = [f"2099020{day}_000000_game{day}" for day in (2, 1)]
+    for gid in ids:
+        g.put(gid + ".jsonl.gz", good)
+    real, argv = catalog._write, sys.argv
+    catalog._write = lambda path, text: None if path.parent == f.path else real(path, text)
+    sys.argv = ["catalog", str(f.path), "--keep", "1", "--fallback", str(g.path)]
+    unlink = Path.unlink
+    Path.unlink = lambda self, **kw: None if self.parent == f.path else unlink(self, **kw)
+    try:
+        code = catalog.main()
+    finally:
+        catalog._write, sys.argv, Path.unlink = real, argv, unlink
+    problems = [] if code == 0 else [f"exit code {code}"]
+    if sorted(listed(g.path)) != sorted([*ids, BAD]):
+        problems.append(f"the fallback's rows are {listed(g.path)}")
+    if listed(f.path) != f.good:
+        problems.append(f"the refusing folder's rows changed: {listed(f.path)}")
+    if [recording.game_id(p) for p in recording.recordings(g.path)] != sorted(ids):
+        problems.append("a recording in the fallback folder was deleted")
+    server = Library(f.path, fallback=g.path)
+    server._load = lambda gid, path: asyncio.sleep(0)
+
+    async def ask(gid):
+        return server.request(gid)
+
+    for gid in (ids[0], BAD):
+        if not asyncio.run(ask(gid)).startswith("library=loading"):
+            problems.append(f"the server doesn't find {gid}: {server.status()}")
     return problems
 
 

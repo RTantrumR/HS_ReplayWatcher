@@ -22,8 +22,7 @@ namespace HsPuzzleBridge
         public static void Share(ReplayLibrary.View view, string id)
         {
             if (_process != null) return;
-            string folder = ReplayLibrary.FolderOf(view);
-            string game = folder != null ? ReplayLibrary.RecordingIn(folder, id) : null;
+            string game = ReplayLibrary.RecordingOf(view, id);
             if (game == null) { Status(Strings.T("share.missing"), true); return; }
             try
             {

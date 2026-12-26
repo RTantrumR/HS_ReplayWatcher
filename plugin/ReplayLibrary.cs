@@ -83,8 +83,9 @@ namespace HsPuzzleBridge
         /// <summary>The game of the replay last joined (kept through the replay; the bug report names it).</summary>
         public static string PlayingId { get; private set; }
         public static string LastError { get; private set; }
-        /// <summary>Ids of the games in the saved folder (its file names), and of the recent real games (the recent
-        /// catalog's rows, seeds left out): the hearts and the unsave rules read them.</summary>
+        /// <summary>Ids of the games in the saved folder (its file names), and of the recent real games that count for
+        /// Library.KeepGames (the recordings folder's rows, seeds left out; the scan trims no other folder): the
+        /// hearts and the unsave rules read them.</summary>
         public static readonly HashSet<string> SavedIds = new HashSet<string>(), RecentIds = new HashSet<string>();
 
         private static bool _open;
@@ -225,14 +226,14 @@ namespace HsPuzzleBridge
                         name != ReplaysUi.FromImportedFile) continue;
                     string dst = Path.Combine(to, name);
                     if (File.Exists(dst)) continue;
-                    // One file in use (a recording still open) stays for the next open; the others still move.
+                    // A file in use or without access stays for the next open; the others still move.
                     try { File.Move(path, dst); moved++; }
-                    catch (IOException e)
+                    catch (Exception e)
                     {
-                        stuck++;
-                        Plugin.Log.LogWarning($"Replays: can't move {name} yet: {e.Message}");
+                        if (++stuck <= 3) Plugin.Log.LogWarning($"Replays: can't move {name} yet: {e.Message}");
                     }
                 }
+                if (stuck > 0) Plugin.Log.LogWarning($"Replays: {stuck} files stay in {from} for now, they can't move to {to}");
                 if (moved > 0) Plugin.Log.LogInfo($"Replays: moved {moved} files from {from} to {to}");
             }
             catch (Exception e)
@@ -251,6 +252,18 @@ namespace HsPuzzleBridge
             {
                 string path = Path.Combine(folder, id + suffix);
                 if (File.Exists(path)) return path;
+            }
+            return null;
+        }
+
+        /// <summary>A listed game's recording, or null. A recent one can be in the default folder too.</summary>
+        public static string RecordingOf(View view, string id)
+        {
+            if (view != Recent) return RecordingIn(FolderOf(view), id);
+            foreach (string folder in PacketRecorder.Folders())
+            {
+                string path = RecordingIn(folder, id);
+                if (path != null) return path;
             }
             return null;
         }
@@ -399,11 +412,36 @@ namespace HsPuzzleBridge
             foreach (var view in Views) LoadRows(view);
         }
 
+        /// <summary>The recent rows with those of the default folder, which takes the games while the recordings folder can't
+        /// be written to, put in by date. Only games still there: that folder's rows can be older than its last move.</summary>
+        private static string WithFallbackRows(string text)
+        {
+            var folders = PacketRecorder.Folders();
+            string path = folders.Length > 1 ? Path.Combine(folders[1], RowsFile) : null;
+            if (path == null || !File.Exists(path)) return text;
+            var rows = new List<string>(text.Split(new[] { '\n' }, StringSplitOptions.RemoveEmptyEntries));
+            var ids = new HashSet<string>();
+            foreach (string row in rows) ids.Add(row.Split('|')[0]);
+            int own = rows.Count;
+            foreach (string row in File.ReadAllText(path).Split(new[] { '\n' }, StringSplitOptions.RemoveEmptyEntries))
+            {
+                string id = row.Split('|')[0];
+                if (RecordingOf(Recent, id) == null || !ids.Add(id)) continue;
+                int at = rows.FindIndex(r => string.CompareOrdinal(r, row) < 0);
+                rows.Insert(at < 0 ? rows.Count : at, row);
+            }
+            return rows.Count == own ? text : string.Join("\n", rows.ToArray());
+        }
+
         private static void LoadRows(View view)
         {
             string path = RowsPath(view);
             string text;
-            try { text = path != null && File.Exists(path) ? File.ReadAllText(path) : ""; }
+            try
+            {
+                text = path != null && File.Exists(path) ? File.ReadAllText(path) : "";
+                if (view == Recent) text = WithFallbackRows(text);
+            }
             catch (Exception e)
             {
                 Plugin.Log.LogWarning($"Replays: can't read {path}: {e.Message}");

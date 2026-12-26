@@ -216,9 +216,8 @@ namespace HsPuzzleBridge
             if (!ReplayTimeline.Active) return null;
             string id = ReplayTimeline.Previewing ? ReplayTimeline.PreviewId : ReplayLibrary.PlayingId;
             if (string.IsNullOrEmpty(id)) return null;
-            return ReplayLibrary.RecordingIn(Plugin.Recordings, id) ??
-                   (ReplayLibrary.HasSavedDir ? ReplayLibrary.RecordingIn(ReplayLibrary.SavedDir, id) : null) ??
-                   ReplayLibrary.RecordingIn(ReplayLibrary.ImportedDir, id);
+            return ReplayLibrary.RecordingOf(ReplayLibrary.Recent, id) ?? ReplayLibrary.RecordingOf(ReplayLibrary.Saved, id) ??
+                   ReplayLibrary.RecordingOf(ReplayLibrary.Imported, id);
         }
 
         /// <summary>The client's build, from the install's .product.db (e.g. 37.0.0.255130).</summary>

@@ -6,7 +6,7 @@ reconnect stubs and files without a game. Reading a game means decoding its Powe
 match), so results are cached in ``<folder>/.catalog.json`` by file name, size and mtime. Rows in
 ``<folder>/.catalog.seed.txt`` (made-up games from tools/seed_catalog.py, for testing the page) are listed too.
 
-    python -m hsserver.catalog [recordings/] [--keep N] [--saved <folder>] [--logs <folder>]
+    python -m hsserver.catalog [recordings/] [--keep N] [--fallback <folder>] [--saved <folder>] [--logs <folder>]
 """
 from __future__ import annotations
 
@@ -410,17 +410,20 @@ def _catalogue(path: Path, known: dict | None) -> tuple[Path, dict]:
                   **({"reader": reader} if reader is not None else {})}
 
 
-def scan(folder: str | Path, keep: int | None = None, seed: dict[str, dict] | None = None) -> list[Game]:
+def scan(folder: str | Path, keep: int | None = None, seed: dict[str, dict] | None = None,
+         also: list[Game] | None = None) -> list[Game]:
     """Every replayable game in folder, newest first; reads only files the cache doesn't know as they are.
     A game's recording is compressed once the game is over for the player (a placement) or its file has been
     left alone long enough that no reconnect will carry it on. With keep, the recordings of all but the newest
     keep games are deleted (see _beyond; made-up seed rows aren't files and don't count). seed is another folder's cache
     (the recordings' one, for the saved folder): a file copied from there, same name, size and write time, is
-    known without decoding. The newest are read first, and every game read is written down at once, beside what was
+    known without decoding. also is games of another folder to list with these (one that takes no rows file).
+    The newest are read first, and every game read is written down at once, beside what was
     listed before: a scan that is cut off (the PC turned off) keeps its work, and the games just played come first."""
     folder = Path(folder)
     files = _read_cache(folder)
     before = _read_rows(folder / ROWS_NAME)
+    others = _seeds(folder) + (also or [])
     fresh: dict[str, dict] = {}
     games: list[Game] = []
     paths: dict[str, Path] = {}
@@ -451,7 +454,7 @@ def scan(folder: str | Path, keep: int | None = None, seed: dict[str, dict] | No
         if known != was:
             _write_cache(folder, fresh | {p.name: files[p.name] for p in waiting if p.name in files})
             unread = [before[i] for i in map(game_id, waiting) if i in before]
-            _write_rows(folder, sorted(games + unread + _seeds(folder), key=played, reverse=True))
+            _write_rows(folder, sorted(games + unread + others, key=played, reverse=True))
     if keep is not None and keep > 0:
         for gid in _beyond(paths, keep):
             try:
@@ -464,7 +467,7 @@ def scan(folder: str | Path, keep: int | None = None, seed: dict[str, dict] | No
     _write_cache(folder, fresh)
     log.info("listed %d game(s) from %s%s", len(games), folder,
              "; not listed: " + ", ".join(f"{n} {why}" for why, n in unlisted.most_common()) if unlisted else "")
-    games += _seeds(folder)
+    games += others
     games.sort(key=played, reverse=True)
     _write_rows(folder, games)
     return games
@@ -508,17 +511,25 @@ def main() -> int:
     ap = argparse.ArgumentParser(description="Catalog the replayable games of a recordings folder.")
     ap.add_argument("folder", nargs="?", default="recordings")
     ap.add_argument("--keep", type=int, help="delete the recordings of all but the newest KEEP games")
+    ap.add_argument("--fallback", help="also catalog this folder, where games are recorded while the first one can't be "
+                                       "written to (its own catalog files, nothing deleted)")
     ap.add_argument("--saved", help="also catalog this folder of saved games (its own catalog files; nothing deleted)")
     ap.add_argument("--logs", help="also catalog this folder of games converted from Power.log (python -m hsserver.powerlog; "
                                    "its own catalog files, nothing deleted)")
     args = ap.parse_args()
     failed = False
-    for name, folder in (("", args.folder), ("saved: ", args.saved), ("logs: ", args.logs)):
+    unwritten: list[Game] = []  # the first folder's games that its rows file couldn't take: listed with the fallback's
+    seeds = {"": args.fallback, "saved: ": args.folder}  # where a folder's files come from: their games are known there
+    for name, folder in (("", args.folder), ("fallback: ", args.fallback), ("saved: ", args.saved), ("logs: ", args.logs)):
         if name and not (folder and Path(folder).is_dir()):
             continue
         try:
-            for g in scan(folder, keep=None if name else args.keep,
-                          seed=_read_cache(Path(args.folder)) if name == "saved: " else None):
+            games = scan(folder, keep=None if name else args.keep, also=unwritten if name == "fallback: " else None,
+                         seed=_read_cache(Path(seeds[name])) if seeds.get(name) else None)
+            if not name:
+                rows = _read_rows(Path(folder) / ROWS_NAME)
+                unwritten = [g for g in games if g.id not in rows]
+            for g in games:
                 print(f"{name}{g!a}")
         except Exception:  # the other folders' games are listed all the same
             log.exception("Error: could not catalog %s", folder)

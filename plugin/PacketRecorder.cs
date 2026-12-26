@@ -12,7 +12,8 @@ namespace HsPuzzleBridge
     /// "reconnect" line, with the sequence and the clock continued (the clock across the time away).
     /// Recordings stay plain JSONL; the catalog scan compresses them once their game is over.
     /// A folder that can't be written to (Windows guards Documents and the Desktop, a drive is full or gone) costs no game:
-    /// the default one takes it, and the Replays page moves it over (ReplayLibrary.SplitSavedDir) once it can.
+    /// the default one takes it. The Replays page lists it from there, and moves it over (ReplayLibrary.SplitSavedDir)
+    /// once it can.
     /// Connections to the local replay server (watching a replay) aren't recorded unless RecordLocalSessions;
     /// spectating another player's game never is.
     /// </summary>
@@ -57,7 +58,7 @@ namespace HsPuzzleBridge
         }
 
         /// <summary>The folders a game may be recorded into: the chosen one, then the default one.</summary>
-        private static string[] Folders()
+        internal static string[] Folders()
         {
             string chosen = Plugin.Recordings, fallback = Plugin.DefaultRecordings;
             return string.Equals(chosen, fallback, StringComparison.OrdinalIgnoreCase) ? new[] { chosen } : new[] { chosen, fallback };

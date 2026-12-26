@@ -71,7 +71,8 @@ namespace HsPuzzleBridge
             // finds the server through its ._pth file. A Python set in the config may need the working directory.
             if (Plugin.PythonExe.Value.Length == 0) args.Append("-I ");
             args.Append($"-m hsserver.importer --into {ReplayServerProcess.Quote(ReplayLibrary.ImportedDir)} " +
-                        $"--known {ReplayServerProcess.Quote(ReplayLibrary.SavedDir)} --known {ReplayServerProcess.Quote(Plugin.Recordings)}");
+                        $"--known {ReplayServerProcess.Quote(ReplayLibrary.SavedDir)} --known {ReplayServerProcess.Quote(Plugin.Recordings)} " +
+                        $"--known {ReplayServerProcess.Quote(Plugin.DefaultRecordings)}");
             foreach (string f in files) args.Append(' ').Append(ReplayServerProcess.Quote(f));
             var start = new ProcessStartInfo
             {

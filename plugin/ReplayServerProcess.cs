@@ -36,6 +36,14 @@ namespace HsPuzzleBridge
         public static string Quote(string path) =>
             "\"" + path + new string('\\', path.Length - path.TrimEnd('\\').Length) + "\"";
 
+        /// <summary>The recordings folder and, as an option, the default one, which takes the games while that can't be
+        /// written to (<see cref="PacketRecorder.Folders"/>).</summary>
+        private static string RecentFolders(string option)
+        {
+            var folders = PacketRecorder.Folders();
+            return option + Quote(folders[0]) + (folders.Length > 1 ? $" --fallback {Quote(folders[1])}" : "");
+        }
+
         /// <summary>Catalog the recordings folder in the background (new recordings take a couple of seconds each;
         /// known ones come from the cache): writes recordings/.catalog.txt, then exits. See TakeScanDone. A scan
         /// asked for while one runs follows it (that one may have listed the folders before the change).</summary>
@@ -46,7 +54,7 @@ namespace HsPuzzleBridge
             var info = new ProcessStartInfo
             {
                 FileName = Plugin.Python,
-                Arguments = $"-m hsserver.catalog {Quote(Plugin.Recordings)} --keep {Plugin.KeepGames.Value}" +
+                Arguments = $"-m hsserver.catalog {RecentFolders("")} --keep {Plugin.KeepGames.Value}" +
                             (ReplayLibrary.HasSavedDir ? $" --saved {Quote(ReplayLibrary.SavedDir)}" : "") +
                             $" --logs {Quote(ReplayLibrary.ImportedDir)}",
                 WorkingDirectory = Plugin.Server,
@@ -133,7 +141,7 @@ namespace HsPuzzleBridge
             {
                 FileName = Plugin.Python,
                 Arguments = $"{Quote(Path.Combine(dir, "tools", "replay_server.py"))} " +
-                            $"--recordings {Quote(Plugin.Recordings)} " +
+                            $"{RecentFolders("--recordings ")} " +
                             (ReplayLibrary.HasSavedDir ? $"--saved {Quote(ReplayLibrary.SavedDir)} " : "") +
                             $"--logs {Quote(ReplayLibrary.ImportedDir)} " +
                             $"--port {Plugin.LocalServerPort.Value} --control-port {Plugin.ControlPort.Value} " +
