@@ -49,9 +49,9 @@ namespace HsPuzzleBridge
             {
                 if (info == null) return;
                 var mgr = GameMgr.Get();
+                string game = $"\"address\":{Json.Str(info.Address)},\"port\":{info.Port},\"gameHandle\":{info.GameHandle},";
                 string meta =
-                    $"\"address\":{Json.Str(info.Address)},\"port\":{info.Port}," +
-                    $"\"gameHandle\":{info.GameHandle},\"clientHandle\":{info.ClientHandle}," +
+                    $"\"clientHandle\":{info.ClientHandle}," +
                     $"\"auroraPassword\":{Json.Str(info.AuroraPassword)},\"version\":{Json.Str(info.Version)}," +
                     $"\"mission\":{info.Mission},\"brawlLibraryItemId\":{info.BrawlLibraryItemId}," +
                     $"\"spectatorPassword\":{Json.Str(info.SpectatorPassword)},\"spectatorMode\":{(info.SpectatorMode ? "true" : "false")}," +
@@ -65,7 +65,7 @@ namespace HsPuzzleBridge
                 // The local replay server's games (LocalServer's join) are replays being watched.
                 bool local = info.AuroraPassword == "local" || info.Address == Plugin.LocalServerHost.Value;
                 // Every spectator join (GameMgr.SpectateGame, Network.SpectateSecondPlayer) sets SpectatorMode.
-                PacketRecorder.StartSession(meta, info.GameHandle, local, info.SpectatorMode);
+                PacketRecorder.StartSession(game, meta, info.GameHandle, local, info.SpectatorMode);
             }
             catch (Exception e) { Plugin.Log.LogError("RecordConnect: " + e); }
         }

@@ -19,7 +19,7 @@ namespace HsPuzzleBridge
     /// </summary>
     internal static class PacketRecorder
     {
-        private const double ResumeWithinHours = 3; // no game lasts longer; an older file with the handle is another game
+        private const double ResumeWithinHours = 3; // no game lasts longer
 
         private static readonly object Gate = new object();
         private static StreamWriter _writer;
@@ -30,8 +30,11 @@ namespace HsPuzzleBridge
         private static int _lost; // lines this recording couldn't take (a full disk)
         private static bool _torn; // the last write failed
 
-        public static void StartSession(string metaJson, uint gameHandle, bool local, bool spectating)
+        /// <summary>A connection to the game that game names (its address, port and handle, as RecordConnect writes them
+        /// into the file's first line); metaJson is the rest of that line.</summary>
+        public static void StartSession(string game, string metaJson, uint gameHandle, bool local, bool spectating)
         {
+            metaJson = game + metaJson;
             if (!Plugin.RecorderEnabled.Value) return;
             lock (Gate)
             {
@@ -44,7 +47,7 @@ namespace HsPuzzleBridge
                     if (!local) Plugin.Log.LogInfo($"Spectating game {gameHandle}: not recorded");
                     return;
                 }
-                string resumed = local ? null : FindRecording(gameHandle);
+                string resumed = local ? null : FindRecording(game, gameHandle);
                 if (resumed != null && Resume(resumed))
                 {
                     WriteLocked("{\"kind\":\"reconnect\"," + metaJson + "}");
@@ -90,8 +93,9 @@ namespace HsPuzzleBridge
             return false;
         }
 
-        /// <summary>The newest uncompressed recording of game handle written in the last few hours, or null.</summary>
-        private static string FindRecording(uint gameHandle)
+        /// <summary>The newest uncompressed recording of this game written in the last few hours, or null. The handle alone
+        /// doesn't name a game: each server counts its own, and two can reach the same number on the same day.</summary>
+        private static string FindRecording(string game, uint gameHandle)
         {
             string newest = null;
             DateTime newestTime = DateTime.MinValue;
@@ -103,12 +107,16 @@ namespace HsPuzzleBridge
                     foreach (string path in Directory.GetFiles(folder, $"*_game{gameHandle}.jsonl"))
                     {
                         var t = File.GetLastWriteTimeUtc(path);
-                        if (t > newestTime) { newest = path; newestTime = t; }
+                        if (t <= newestTime || (DateTime.UtcNow - t).TotalHours >= ResumeWithinHours) continue;
+                        using (var reader = new StreamReader(path))
+                            if (reader.ReadLine()?.Contains(game) != true) continue;
+                        newest = path;
+                        newestTime = t;
                     }
                 }
                 catch (Exception e) { Plugin.Log.LogWarning("Looking for a recording to continue: " + e.Message); }
             }
-            return newest != null && (DateTime.UtcNow - newestTime).TotalHours < ResumeWithinHours ? newest : null;
+            return newest;
         }
 
         /// <summary>Open path for appending after its last whole line, continuing its sequence and clock.</summary>
