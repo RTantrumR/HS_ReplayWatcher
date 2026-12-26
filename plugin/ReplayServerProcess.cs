@@ -31,6 +31,11 @@ namespace HsPuzzleBridge
         private static bool _scanAgain;
         private static readonly Queue<string> ScanTail = new Queue<string>(); // the scan's last messages, for a failure
 
+        /// <summary>A path as one argument of a command line. A backslash before the closing quote would escape it (a folder
+        /// set as "D:\Replays\"), and with it every argument after: those at the end are doubled.</summary>
+        public static string Quote(string path) =>
+            "\"" + path + new string('\\', path.Length - path.TrimEnd('\\').Length) + "\"";
+
         /// <summary>Catalog the recordings folder in the background (new recordings take a couple of seconds each;
         /// known ones come from the cache): writes recordings/.catalog.txt, then exits. See TakeScanDone. A scan
         /// asked for while one runs follows it (that one may have listed the folders before the change).</summary>
@@ -41,9 +46,9 @@ namespace HsPuzzleBridge
             var info = new ProcessStartInfo
             {
                 FileName = Plugin.Python,
-                Arguments = $"-m hsserver.catalog \"{Plugin.Recordings}\" --keep {Plugin.KeepGames.Value}" +
-                            (ReplayLibrary.HasSavedDir ? $" --saved \"{ReplayLibrary.SavedDir}\"" : "") +
-                            $" --logs \"{ReplayLibrary.ImportedDir}\"",
+                Arguments = $"-m hsserver.catalog {Quote(Plugin.Recordings)} --keep {Plugin.KeepGames.Value}" +
+                            (ReplayLibrary.HasSavedDir ? $" --saved {Quote(ReplayLibrary.SavedDir)}" : "") +
+                            $" --logs {Quote(ReplayLibrary.ImportedDir)}",
                 WorkingDirectory = Plugin.Server,
                 UseShellExecute = false,
                 CreateNoWindow = true,
@@ -127,10 +132,10 @@ namespace HsPuzzleBridge
             var info = new ProcessStartInfo
             {
                 FileName = Plugin.Python,
-                Arguments = $"\"{Path.Combine(dir, "tools", "replay_server.py")}\" " +
-                            $"--recordings \"{Plugin.Recordings}\" " +
-                            (ReplayLibrary.HasSavedDir ? $"--saved \"{ReplayLibrary.SavedDir}\" " : "") +
-                            $"--logs \"{ReplayLibrary.ImportedDir}\" " +
+                Arguments = $"{Quote(Path.Combine(dir, "tools", "replay_server.py"))} " +
+                            $"--recordings {Quote(Plugin.Recordings)} " +
+                            (ReplayLibrary.HasSavedDir ? $"--saved {Quote(ReplayLibrary.SavedDir)} " : "") +
+                            $"--logs {Quote(ReplayLibrary.ImportedDir)} " +
                             $"--port {Plugin.LocalServerPort.Value} --control-port {Plugin.ControlPort.Value} " +
                             $"--parent-pid {Process.GetCurrentProcess().Id}",
                 WorkingDirectory = dir,
