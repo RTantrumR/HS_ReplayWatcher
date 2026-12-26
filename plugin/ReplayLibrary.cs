@@ -288,10 +288,22 @@ namespace HsPuzzleBridge
 
         public static void Close() => _open = false;
 
+        /// <summary>The client is free for a replay: in Battlegrounds' menus, with no game and no search for one. Asked at
+        /// the Watch and again when the replay is loaded, seconds later: by then the player may be in the queue or in a
+        /// match of their own, which joining the replay would cost them. The connection is asked for as the client's own
+        /// join does (Network.GotoGameServer).</summary>
+        private static bool CanJoin()
+        {
+            var mode = SceneMgr.Get().GetMode();
+            return BattleNet.IsConnected() && !GameMgr.Get().IsFindingGame()
+                   && (mode == SceneMgr.Mode.BACON || mode == SceneMgr.Mode.BACON_COLLECTION)
+                   && global::Network.Get().GetGameServerConnectionState() == Blizzard.T5.Network.ConnectionStatus.Disconnected;
+        }
+
         public static void Watch(string id)
         {
             if (_watchId != null) return;
-            if (!BattleNet.IsConnected() || GameMgr.Get().IsFindingGame())
+            if (!CanJoin())
             {
                 Fail("library.cantStart");
                 return;
@@ -478,8 +490,15 @@ namespace HsPuzzleBridge
             }
             else if (state == "ready")
             {
-                Plugin.Log.LogInfo($"Replays: {id} is ready, joining");
                 _watchId = null;
+                if (!CanJoin())
+                {
+                    Plugin.Log.LogInfo($"Replays: {id} is ready, but the player has gone on to something else: not joining");
+                    Fail("library.dropped");
+                    ReplayServerProcess.Stop("the watch was dropped");
+                    return;
+                }
+                Plugin.Log.LogInfo($"Replays: {id} is ready, joining");
                 PlayingId = id;
                 LocalServer.RequestWatch();
                 GameMgr.Get().FindGame(GameType.GT_BATTLEGROUNDS, FormatType.FT_WILD, BgSoloMission);

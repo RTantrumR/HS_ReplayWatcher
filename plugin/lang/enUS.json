@@ -141,6 +141,7 @@
   "share.copied": "Replay copied: paste it into a chat with Ctrl+V",
 
   "library.cantStart": "Replays: can't start a game right now",
+  "library.dropped": "Replays: your replay is loaded, but you're in a game or looking for one. Watch it again later.",
   "library.tooLong": "Replays: the replay took too long to load (see BepInEx/replay_server.log)",
   "library.failed": "Replays: the replay failed to load: {0}",
   "library.error.noRecording": "Replays: no recording {0}",
