@@ -191,11 +191,14 @@ class Line:
 
 def read_lines(path: Path):
     """A log's lines in order, timed from midnight of the day it starts (the log has times of day only: a step
-    back of more than 12 h is the next day). Lines without the logger prefix (exception text, banners) are dropped."""
+    back of more than 12 h is the next day). Lines without the logger prefix (exception text, banners) are dropped,
+    and so is a last line without its line end: the client went while writing it."""
     last_day_ms = None
     days = 0
     with path.open(encoding="utf-8", errors="replace") as f:
         for no, raw in enumerate(f, 1):
+            if not raw.endswith("\n"):
+                return
             m = LINE_RE.match(raw.rstrip("\r\n"))
             if not m:
                 continue
@@ -380,6 +383,8 @@ class Parser:
             return
         entries, count, ms = self._entries, self._count, self._packet_ms
         self._entries = self._entry = self._cg_part = None
+        if line is None and len(entries) < count:
+            return  # the log ends inside this packet: the client went while writing it
         if len(entries) != count:
             raise LogError(f"{line.where if line else 'end'}: packet of {ms} ms printed Count={count} but {len(entries)} entries were read")
         entries = [e for e in entries if "_dropped" not in e]
