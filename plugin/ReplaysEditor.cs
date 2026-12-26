@@ -150,7 +150,25 @@ namespace HsPuzzleBridge
 
         private const float RefHeight = 1080f, W = 360f, Pad = 10f, RowH = 30f;
 
-        public static bool Visible;
+        public static bool Visible { get; private set; }
+
+        /// <summary>Draws the editor. On only while it is open: for every component with an OnGUI Unity goes through its layout
+        /// and its events several times a frame, in every scene, making garbage even when the method returns at once.</summary>
+        private sealed class Drawer : MonoBehaviour
+        {
+            private void OnGUI() => ReplaysEditor.OnGUI();
+        }
+
+        private static Drawer _drawer;
+
+        private static void Show(bool on)
+        {
+            if (Visible == on) return;
+            Visible = on;
+            if (_drawer == null && on) _drawer = Plugin.Instance.gameObject.AddComponent<Drawer>();
+            if (_drawer != null) _drawer.enabled = on;
+        }
+
         private static int _tab;
         private static string _drag; // the slider being dragged: field name, or colour field + channel
         private static bool _moving; // the panel itself, by its title line
@@ -161,10 +179,10 @@ namespace HsPuzzleBridge
 
         public static void Update()
         {
-            if (!ReplaysUi.PageShown) { Visible = false; return; }
+            if (!ReplaysUi.PageShown) { Show(false); return; }
             if (KeyRules.Pressed(Plugin.EditorKey.Value))
             {
-                Visible = !Visible;
+                Show(!Visible);
                 if (Visible)
                 {
                     PanelInputBlock.Install();
@@ -174,7 +192,7 @@ namespace HsPuzzleBridge
             ReplaysUi.DragUpdate();
         }
 
-        public static void OnGUI()
+        private static void OnGUI()
         {
             if (!Visible || !ReplaysUi.PageShown) return;
             EnsureStyles();
@@ -196,7 +214,7 @@ namespace HsPuzzleBridge
             catch (Exception e)
             {
                 Plugin.Log.LogWarning("Replays editor: " + e);
-                Visible = false;
+                Show(false);
             }
             finally
             {

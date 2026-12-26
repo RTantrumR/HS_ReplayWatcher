@@ -264,11 +264,6 @@ namespace HsPuzzleBridge
             if (ms >= 0.5) Log.LogInfo($"Slide guard {ms:0.0} ms");
         }
 
-        private void OnGUI()
-        {
-            if (Patches.ReplaysWork) ReplaysEditor.OnGUI();
-        }
-
         private void OnApplicationQuit() => ReplayServerProcess.Stop("HS is quitting");
 
         private void OnDestroy()
