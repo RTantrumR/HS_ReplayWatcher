@@ -439,6 +439,12 @@ class Parser:
 
     def _parse_entry(self, s: str, line: Line) -> dict:
         E = self.enums
+        if s.startswith("ERROR: unhandled PowType "):
+            # An entry the client's own printer has no text for (37.2.2: TAG_LIST_CHANGE): it counts, its contents are lost.
+            name = s.split()[-1]
+            E.unknown[name] = E.unknown.get(name, 0) + 1
+            self._entry = None
+            return {"_dropped": s}
         if s.startswith("TAG_CHANGE "):
             m = TAG_CHANGE_RE.match(s)
             if not m:
