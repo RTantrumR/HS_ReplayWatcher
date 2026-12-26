@@ -8,6 +8,7 @@ back to one is instant. A client that connects gets the current game; sessions k
 from __future__ import annotations
 
 import asyncio
+import gzip
 import logging
 import time
 from collections import OrderedDict
@@ -22,6 +23,11 @@ log = logging.getLogger("library")
 CATALOG_PER_PAGE = 10  # keeps a "catalog" reply datagram small (a row is ~250 bytes with its board)  # keeps a "catalog" reply datagram small
 KEEP_LOADED = 3
 RESCAN_AFTER_S = 5.0
+# The plugin repeats "load <id>" until the game is ready: a game that failed is tried again only when it is asked for
+# after a pause this long (the player's next Watch), so that the repeats get the reason.
+ASK_AGAIN_S = 1.0
+# A file that can't be opened (in use by the scan, a copy, an antivirus) is tried again this long before it has failed.
+LOCKED_FOR_S, LOCKED_RETRY_S = 3.0, 0.2
 
 
 class Library:
@@ -40,6 +46,7 @@ class Library:
         self.code = ""
         self.detail = ""
         self._requested: str | None = None
+        self._asked_at = 0.0  # when request was last called
         self._loaded: OrderedDict[str, ReplayData] = OrderedDict()
 
     # ------------------------------------------------------------------ catalog
@@ -83,18 +90,26 @@ class Library:
         self.state, self.code, self.detail = "error", code, detail
         self.error = {"noRecording": "no recording {0}", "loadFailed": "{0}"}[code].format(detail)
 
-    def request(self, game_id: str) -> str:
-        """Start loading game_id (no-op if it's current or already loading); returns the status."""
-        if game_id == self.current_id and self.state == "ready":
-            return self.status()
-        if game_id == self._requested and self.state == "loading":
-            return self.status()
-        path = None
+    def _find(self, game_id: str) -> Path | None:
         if Path(game_id).name == game_id:
             for folder in (self.folder, self.fallback, self.saved, self.logs):
                 path = find(folder, game_id) if folder else None
                 if path:
-                    break
+                    return path
+        return None
+
+    def request(self, game_id: str) -> str:
+        """Start loading game_id (no-op if it's current, already loading, or has just failed: see ASK_AGAIN_S); returns
+        the status."""
+        repeated = time.monotonic() - self._asked_at < ASK_AGAIN_S
+        self._asked_at = time.monotonic()
+        if game_id == self.current_id and self.state == "ready":
+            return self.status()
+        if game_id == self._requested and self.state == "loading":
+            return self.status()
+        if game_id == self._requested and self.state == "error" and repeated:
+            return self.status()
+        path = self._find(game_id)
         if path is None:
             self._requested = game_id
             self._fail("noRecording", game_id)
@@ -116,13 +131,20 @@ class Library:
 
     async def _load(self, game_id: str, path: Path) -> None:
         t = time.perf_counter()
-        try:
-            data = await asyncio.get_running_loop().run_in_executor(None, lambda: ReplayData(load(path)))
-        except Exception as e:
-            log.warning("loading %s failed: %s", game_id, e)
-            if self._requested == game_id:
-                self._fail("loadFailed", str(e))
-            return
+        while True:
+            try:
+                data = await asyncio.get_running_loop().run_in_executor(None, lambda: ReplayData(load(path)))
+                break
+            except Exception as e:
+                if (isinstance(e, OSError) and not isinstance(e, gzip.BadGzipFile)
+                        and time.perf_counter() - t < LOCKED_FOR_S and self._requested == game_id):
+                    await asyncio.sleep(LOCKED_RETRY_S)
+                    path = self._find(game_id) or path  # the scan may have compressed it meanwhile
+                    continue
+                log.warning("loading %s failed: %s: %s", game_id, type(e).__name__, e)
+                if self._requested == game_id:
+                    self._fail("loadFailed", str(e) or type(e).__name__)
+                return
         log.info("loaded %s in %.1f s", game_id, time.perf_counter() - t)
         self._loaded[game_id] = data
         while len(self._loaded) > KEEP_LOADED:
