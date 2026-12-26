@@ -155,6 +155,8 @@
   "highlight.notRecorded": "This game isn't being recorded, so the turn can't be highlighted",
   "highlight.cantSave": "Replays: couldn't save a highlighted replay, it will be tried again",
 
+  "welcome.pointer": "Thanks for installing HS Replay Watcher! It records your Battlegrounds games, on this PC only. Here you can watch them again.",
+  "welcome.ok": "@GLOBAL_OKAY",
   "welcome.example.own": "Example: your latest game",
   "welcome.example.madeUp": "Example",
   "welcome.example.looking": "Looking for your latest game…",
