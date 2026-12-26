@@ -3,7 +3,8 @@
 The copy replays the same: only what identifies the player's account and machine is blanked, none of which the
 replay server reads (it times the replay from the handshake and plays the server's packets):
 - the connect and reconnect lines: the game server's address, the game's session passwords, the client handle;
-- the client's handshake: its password, client handle, device name (the motherboard) and device id.
+- the client's handshake: its password, client handle, device name (the motherboard) and device id;
+- the spectator password the server sends anew after a reconnect.
 
     python -m hsserver.share <recording> <out.jsonl.gz>
 """
@@ -18,7 +19,7 @@ from pathlib import Path
 from .proto import decode, encode
 from .recording import _open
 
-HANDSHAKE = 168
+HANDSHAKE, SPECTATOR_NOTIFY = 168, 24
 CONNECTION_BLANKS = {"address": "", "auroraPassword": "", "spectatorPassword": "", "clientHandle": 0}
 
 
@@ -36,6 +37,12 @@ def scrub_line(obj: dict) -> dict:
             platform["UniqueDeviceIdentifier"] = ""
         body = encode("PegasusGame.Handshake", hs)
         return {**obj, "body": base64.b64encode(body).decode("ascii"), "len": len(body)}
+    if obj.get("kind") == "packet" and obj.get("type") == SPECTATOR_NOTIFY:
+        notify = decode("PegasusGame.SpectatorNotify", base64.b64decode(obj["body"]))
+        if notify.get("SpectatorPasswordUpdate"):
+            notify["SpectatorPasswordUpdate"] = ""  # the client takes an empty one for none
+            body = encode("PegasusGame.SpectatorNotify", notify)
+            return {**obj, "body": base64.b64encode(body).decode("ascii"), "len": len(body)}
     return obj
 
 
