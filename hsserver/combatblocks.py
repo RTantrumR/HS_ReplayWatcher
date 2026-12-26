@@ -70,11 +70,13 @@ def _visible(gs: GameState, ps: dict | None) -> bool:
     return src is not None and bool(src.card_id) and src.tags.get(TAG_CARDTYPE) not in ENGINE_CARDTYPES
 
 
-def split(plan: list[tuple]) -> tuple[list[tuple], list[Block]]:
-    """The plan (rel, type, body, seq) with every fight packet cut at its visible blocks, and those blocks."""
+def split(plan: list[tuple]) -> tuple[list[tuple], list[Block], dict[int, dict]]:
+    """The plan (rel, type, body, seq) with every fight packet cut at its visible blocks, those blocks, and the
+    returned plan's PowerHistory packets decoded, by plan index (to be read only)."""
     gs = GameState()
     out: list[tuple] = []
     blocks: list[Block] = []
+    power: dict[int, dict] = {}
     for rel, ptype, body, seq in plan:
         if ptype != POWER_HISTORY:
             out.append((rel, ptype, body, seq))
@@ -86,6 +88,7 @@ def split(plan: list[tuple]) -> tuple[list[tuple], list[Block]]:
         units = _top_level_units(entries) if fighting else []
         if not any(u[2] is not None and u[2].get("Type") == BLOCK_ATTACK for u in units):
             gs.apply_power_history(ph)
+            power[len(out)] = ph
             out.append((rel, ptype, body, seq))
             continue
         # Chunks: each starts at a visible block (the first also takes whatever comes before it).
@@ -108,10 +111,13 @@ def split(plan: list[tuple]) -> tuple[list[tuple], list[Block]]:
                 cur_block = info
             gs.apply_power_history({"List": entries[start:end]})
         if cur_block is None:
+            power[len(out)] = ph
             out.append((rel, ptype, body, seq))
             continue
         chunks.append((cur_start, len(entries), *cur_block))
         for start, end, ps, source, target in chunks:
             blocks.append(Block(len(out), float(rel), ps.get("Type", 0), source, target, ps.get("Source", 0)))
-            out.append((rel, ptype, encode("PegasusGame.PowerHistory", {"List": entries[start:end]}), seq))
-    return out, blocks
+            chunk = {"List": entries[start:end]}
+            power[len(out)] = chunk
+            out.append((rel, ptype, encode("PegasusGame.PowerHistory", chunk), seq))
+    return out, blocks, power

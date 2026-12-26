@@ -192,13 +192,11 @@ class ReplayData:
         self.plan = [(p.ms - t0, p.type, p.body, p.seq) for p in rec.packets
                      if p.dir == "S2C" and p.type != PONG and p.ms >= t0]
         t = time.perf_counter()
-        self.plan, self.blocks = split_combat_blocks(self.plan)
-        log.info("split the combats into %d blocks in %.1f s", len(self.blocks), time.perf_counter() - t)
+        # power: the plan's PowerHistory packets decoded, by plan index
+        self.plan, self.blocks, self.power = split_combat_blocks(self.plan)
+        log.info("decoded %d PowerHistory packets, the combats split into %d blocks, in %.1f s",
+                 len(self.power), len(self.blocks), time.perf_counter() - t)
         self.actions = [p.ms - t0 for p in rec.packets if p.dir == "C2S" and p.type in ACTION_TYPES and p.ms >= t0]
-        t = time.perf_counter()
-        self.power = {i: decode("PegasusGame.PowerHistory", body)
-                      for i, (_, ptype, body, _) in enumerate(self.plan) if ptype == POWER_HISTORY}
-        log.info("decoded %d PowerHistory packets in %.1f s", len(self.power), time.perf_counter() - t)
         # When the server asked the player for input, in plan order.
         self.prompts = [rel for rel, ptype, _, _ in self.plan if ptype in (ALL_OPTIONS, ENTITY_CHOICES)]
         self.gaps = self._find_gaps(rec, t0)
