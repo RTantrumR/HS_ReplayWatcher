@@ -5,6 +5,8 @@ trinket pick), away for 20 s, then a "reconnect" line and, DELAY ms after it, th
 CreateGame + FullEntity of the true state, the open choices and options). Real connects get their first packet
 4.8-11.4 s after the line. Each copy is then played by the real ReplaySession to a fake spectator from 3 s before
 the drop at x4, for 10 s: the reconnect sequence must play once and the next packet must be past the drop.
+The offered choice is open at the drop. If the reconnect offers it again, a jump behind it sends it; if not (the server
+closed it meanwhile), no later jump may: an open choice holds the client's whole queue.
 
     python tools/check_reconnect.py <real recording> [delay ms ...]   (default delays: 40 2000 5000 6000 30000)
 """
@@ -33,7 +35,7 @@ AWAY_MS = 20000.0
 PLAY_S = 10.0
 
 
-def cut_drop(src: Path, out: Path, delay: float) -> None:
+def cut_drop(src: Path, out: Path, delay: float, offer_again: bool = True) -> None:
     rec = recording.load(src)
     data = ReplayData(rec)
     t0 = next(p.ms for p in rec.packets if p.dir == "C2S" and p.type == HANDSHAKE)
@@ -63,7 +65,8 @@ def cut_drop(src: Path, out: Path, delay: float) -> None:
              packet(line + 120, "C2S", HANDSHAKE, next(p.body for p in rec.packets if p.dir == "C2S" and p.type == HANDSHAKE)),
              packet(answer, "S2C", GAME_SETUP, next(p.body for p in rec.packets if p.dir == "S2C" and p.type == GAME_SETUP)),
              packet(answer + 80, "S2C", POWER_HISTORY, state)]
-    burst += [packet(answer + 160 + i, "S2C", ptype, body) for i, (ptype, body) in enumerate(snap[1:])]
+    burst += [packet(answer + 160 + i, "S2C", ptype, body) for i, (ptype, body) in enumerate(snap[1:])
+              if offer_again or ptype != ENTITY_CHOICES]
     lines, cut_in = [], False
     for o in raw:
         rel = o["ms"] - t0
@@ -124,6 +127,18 @@ async def play(path: Path) -> str | None:
     return None
 
 
+def choice_after(path: Path, offered_again: bool) -> str | None:
+    data = ReplayData(recording.load(path))
+    gap = data.gaps[0]
+    ids = [decode("PegasusGame.EntityChoices", body)["Id"] for _, ptype, body, _ in data.plan[:gap.first]
+           if ptype == ENTITY_CHOICES]
+    sent = [decode("PegasusGame.EntityChoices", body)["Id"] for ptype, body in data.rewind_packets(gap.land)
+            if ptype == ENTITY_CHOICES]
+    if (ids[-1] in sent) != offered_again:
+        return f"the last choice before the drop is {ids[-1]}, a jump behind the reconnect sends {sent}"
+    return None
+
+
 def main() -> int:
     if len(sys.argv) < 2:
         print(__doc__)
@@ -140,6 +155,12 @@ def main() -> int:
             problem = asyncio.run(play(out))
             failed += problem is not None
             print(f"answered {delay / 1000:5.2f} s after the reconnect line: {problem or 'played once, went on'}")
+        for again in (True, False):
+            out = Path(tmp) / f"choice_{again}.jsonl"
+            cut_drop(src, out, 5000, again)
+            problem = choice_after(out, again)
+            failed += problem is not None
+            print(f"a choice open at the drop, {'' if again else 'not '}offered again: {problem or 'as it should be'}")
     return 1 if failed else 0
 
 

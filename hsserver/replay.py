@@ -573,6 +573,8 @@ class ReplayData:
             rel, ptype, body, _ = self.plan[i]
             if ptype == POWER_HISTORY:
                 gs.apply_power_history(self.power[i])
+                if any("CreateGame" in e for e in self.power[i].get("List", [])):
+                    choices.clear()  # the game sent anew (a reconnect): a choice still open is offered again after it
             elif ptype == ENTITY_CHOICES:
                 choices[decode("PegasusGame.EntityChoices", body).get("Id", 0)] = body
             elif ptype == ENTITIES_CHOSEN:
