@@ -371,11 +371,26 @@ namespace HsPuzzleBridge
             LastError = null;
         }
 
+        private static Action _afterScan;
+
+        /// <summary>Do it when no scan is running (at once, if none is).</summary>
+        public static void AfterScan(Action action)
+        {
+            if (ReplayServerProcess.Scanning) _afterScan += action;
+            else action();
+        }
+
         /// <summary>Per frame from Plugin.Update.</summary>
         public static void Update()
         {
             float now = Time.unscaledTime;
             if (ReplayServerProcess.TakeScanDone() && _open) LoadRows();
+            if (_afterScan != null && !ReplayServerProcess.Scanning)
+            {
+                var action = _afterScan;
+                _afterScan = null;
+                action();
+            }
             if (_watchId != null && now >= _nextPoll)
             {
                 if (now - _watchStartedAt > LoadWaitSeconds)

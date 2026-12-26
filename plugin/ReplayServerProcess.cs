@@ -109,6 +109,9 @@ namespace HsPuzzleBridge
             catch (Exception e) { Plugin.Log.LogWarning("Catalog scan result: " + e.Message); }
         }
 
+        /// <summary>A scan runs, or follows the one that just ended.</summary>
+        public static bool Scanning => _scanAgain || (_scan != null && !_scan.HasExited);
+
         /// <summary>Give a running scan time to finish (it gzips and deletes in the folders it was started on).</summary>
         public static void WaitForScan(int ms)
         {

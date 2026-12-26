@@ -543,41 +543,52 @@ namespace HsPuzzleBridge
         private static string Norm(string path) =>
             Path.GetFullPath(path).TrimEnd(Path.DirectorySeparatorChar, Path.AltDirectorySeparatorChar).ToLowerInvariant();
 
+        /// <summary>What becomes of a saved game that loses its star.</summary>
+        private enum Unsaved { StaysRecent, StaysImported, BackToImported, BackToRecent, Deleted }
+
+        /// <summary>By the files as they are now. The game counts as recent only while its file is there.</summary>
+        private static Unsaved WhenUnsaved(string id)
+        {
+            ReplayLibrary.RefreshIds();
+            string recent = ReplayLibrary.RecordingOf(ReplayLibrary.Recent, id);
+            // A game in the default folder isn't among RecentIds, and no scan trims it.
+            if (recent != null && (ReplayLibrary.RecentIds.Contains(id) || ReplayLibrary.RecordingIn(Plugin.Recordings, id) == null))
+                return Unsaved.StaysRecent;
+            if (ReplayLibrary.RecordingOf(ReplayLibrary.Imported, id) != null) return Unsaved.StaysImported;
+            if (FromImported(id)) return Unsaved.BackToImported;
+            return ReplayLibrary.RecentIds.Count >= Plugin.KeepGames.Value ? Unsaved.Deleted : Unsaved.BackToRecent;
+        }
+
         private static void Unsave(string id)
         {
-            string saved = ReplayLibrary.RecordingIn(ReplayLibrary.SavedDir, id);
-            if (saved == null) { ReplayLibrary.RefreshIds(); return; }
-            string recentDir = Plugin.Recordings;
-            if (ReplayLibrary.RecentIds.Contains(id) && ReplayLibrary.RecordingIn(recentDir, id) != null)
-            {
-                AskUnless(Plugin.NoAskRemove.Value, Strings.T("popup.unsave.title"), Strings.T("popup.unsave.staysRecent"),
-                          Strings.T("confirm.remove"), () => AfterUnsave(id, () => File.Delete(saved)));
-            }
-            else if (ReplayLibrary.RecordingIn(ReplayLibrary.ImportedDir, id) != null)
-            {
-                AskUnless(Plugin.NoAskRemove.Value, Strings.T("popup.unsave.title"), Strings.T("popup.unsave.staysImported"),
-                          Strings.T("confirm.remove"), () => AfterUnsave(id, () => File.Delete(saved)));
-            }
-            else if (FromImported(id))
-            {
-                AskUnless(Plugin.NoAskRemove.Value, Strings.T("popup.unsave.title"), Strings.T("popup.unsave.backToImported"),
-                          Strings.T("confirm.remove"), () => AfterUnsave(id, () =>
-                          {
-                              Directory.CreateDirectory(ReplayLibrary.ImportedDir);
-                              File.Move(saved, Path.Combine(ReplayLibrary.ImportedDir, Path.GetFileName(saved)));
-                          }));
-            }
-            else if (ReplayLibrary.RecentIds.Count >= Plugin.KeepGames.Value)
-            {
-                AskUnless(Plugin.NoAskRemove.Value && Plugin.NoAskDelete.Value, Strings.T("popup.deleteReplay.title"),
-                          Strings.N("popup.deleteReplay.body", Plugin.KeepGames.Value),
-                          Strings.T("options.delete"), () => AfterUnsave(id, () => File.Delete(saved)));
-            }
-            else
-            {
-                AskUnless(Plugin.NoAskRemove.Value, Strings.T("popup.unsave.title"), Strings.T("popup.unsave.backToRecent"),
-                          Strings.T("confirm.remove"), () => AfterUnsave(id, () => File.Move(saved, Path.Combine(recentDir, Path.GetFileName(saved)))));
-            }
+            if (ReplayLibrary.RecordingIn(ReplayLibrary.SavedDir, id) == null) { ReplayLibrary.RefreshIds(); return; }
+            var then = WhenUnsaved(id);
+            bool deleted = then == Unsaved.Deleted;
+            string text = deleted ? Strings.N("popup.deleteReplay.body", Plugin.KeepGames.Value)
+                                  : Strings.T(then == Unsaved.StaysRecent ? "popup.unsave.staysRecent"
+                                            : then == Unsaved.StaysImported ? "popup.unsave.staysImported"
+                                            : then == Unsaved.BackToImported ? "popup.unsave.backToImported" : "popup.unsave.backToRecent");
+            AskUnless(Plugin.NoAskRemove.Value && (!deleted || Plugin.NoAskDelete.Value),
+                      Strings.T(deleted ? "popup.deleteReplay.title" : "popup.unsave.title"), text,
+                      Strings.T(deleted ? "options.delete" : "confirm.remove"),
+                      // A scan deletes the oldest recent games: the copy the player was told of may be gone by now, or go
+                      // in this second. So it finishes first, and if the answer is another one then, the player is asked again.
+                      () => ReplayLibrary.AfterScan(() =>
+                      {
+                          if (WhenUnsaved(id) != then) Unsave(id);
+                          else AfterUnsave(id, () => Leave(id, then));
+                      }));
+        }
+
+        private static void Leave(string id, Unsaved then)
+        {
+            string saved = ReplayLibrary.RecordingIn(ReplayLibrary.SavedDir, id); // a scan may have compressed it meanwhile
+            if (saved == null) return;
+            string folder = then == Unsaved.BackToImported ? ReplayLibrary.ImportedDir
+                          : then == Unsaved.BackToRecent ? Plugin.Recordings : null;
+            if (folder == null) { File.Delete(saved); return; }
+            Directory.CreateDirectory(folder);
+            File.Move(saved, Path.Combine(folder, Path.GetFileName(saved)));
         }
 
         /// <summary>Ask first (<see cref="ConfirmPopup"/>), unless the settings say not to: then just do it.</summary>
