@@ -4,7 +4,6 @@ using System.IO;
 using BepInEx;
 using BepInEx.Configuration;
 using BepInEx.Logging;
-using HarmonyLib;
 using UnityEngine;
 
 namespace HsPuzzleBridge
@@ -91,7 +90,7 @@ namespace HsPuzzleBridge
                 "Log every frame over 40 ms during a replay or on the Replays page, with the time each part of the plugin took (dev tool).");
 
             ReplayLibrary.LeaveDesktop();
-            new Harmony(Info.Metadata.GUID).PatchAll();
+            Patches.Apply(Info.Metadata.GUID);
             Log.LogInfo($"HS Replay Watcher loaded (recorder {(RecorderEnabled.Value ? "on" : "off")}, dir {Recordings})");
         }
 
