@@ -176,8 +176,8 @@ class Enums:
     def block_type(self, name: str) -> int:
         return self._lookup("HistoryBlock.Type", name) or 0
 
-    def meta_type(self, name: str) -> int:
-        return self._lookup("HistoryMeta.Type", name) or 0
+    def meta_type(self, name: str) -> int | None:
+        return self._lookup("HistoryMeta.Type", name)
 
     def play_error(self, name: str) -> int:
         return self._lookup("PlayErrors.ErrorType", name) or 0
@@ -561,6 +561,9 @@ class Parser:
                 raise LogError(f"{line.where}: unreadable {s!r}")
             md: dict = {"Info": []}
             mtype = E.meta_type(m.group(1))
+            if mtype is None:  # left out, its Info lines too: with no type it would be a TARGET (0)
+                self._entry, self._entry_kind = {}, "dropped"
+                return {"_dropped": s}
             if mtype:
                 md["Type"] = mtype
             if re.fullmatch(r"-?\d+", m.group(2)) and int(m.group(2)):
