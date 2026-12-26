@@ -10,6 +10,7 @@ from __future__ import annotations
 
 import argparse
 import gzip
+import json
 import logging
 import shutil
 import subprocess
@@ -174,7 +175,7 @@ def check_rows_file(base: Path, root: Path, old: Path | None) -> list[str]:
 def check_cut_off(base: Path, root: Path, old: Path | None) -> list[str]:
     """A scan cut off keeps the games it had read, the newest first, and what was listed before."""
     problems = []
-    real, read = catalog.read_game, []
+    real, read = catalog.load, []
 
     class Cut(BaseException):
         pass
@@ -191,24 +192,93 @@ def check_cut_off(base: Path, root: Path, old: Path | None) -> list[str]:
             shutil.copy2(base / catalog.ROWS_NAME, f.path)
             (f.path / catalog.CACHE_NAME).unlink()
         read.clear()
-        catalog.read_game = one_only
+        catalog.load = one_only
         try:
             catalog.scan(f.path)
         except Cut:
             pass
         finally:
-            catalog.read_game = real
+            catalog.load = real
         want = f.good[:1] if fresh else f.good
         if listed(f.path) != want:
             problems.append(f"{name}, cut off after {read}: listed {listed(f.path)}, not {want}")
         again: list[str] = []
-        catalog.read_game = lambda path: again.append(recording.game_id(path)) or real(path)
+        catalog.load = lambda path: again.append(recording.game_id(path)) or real(path)
         try:
             ids, _, error = scan(f.path)
         finally:
-            catalog.read_game = real
+            catalog.load = real
         if error or ids != f.good or sorted(again) != sorted(set(f.good) - set(read)):
             problems.append(f"{name}: the next scan read {again} and listed {ids}; {error}")
+    return problems
+
+
+def check_retry(base: Path, root: Path, old: Path | None) -> list[str]:
+    """A game that couldn't be read is listed once it can be: unlocked, repaired, or its bug fixed."""
+    problems = []
+
+    def expect(what: str, f: Folder, ids: list[str], named: bool = False):
+        got, log, error = scan(f.path)
+        if error or got != ids:
+            problems.append(f"{what}: {len(got)} games listed, not {len(ids)}; {error}")
+        if named and not any("skipping " + BAD in line or "skipping " + f.good[0] in line for line in log):
+            problems.append(f"{what}: the log doesn't name it")
+
+    f = Folder(base, root, "locked", fresh=True)
+    if sys.platform == "win32":
+        import ctypes
+        kernel = ctypes.WinDLL("kernel32", use_last_error=True)
+        kernel.CreateFileW.restype = ctypes.c_void_p
+        handle = kernel.CreateFileW(str(recording.find(f.path, f.good[0])), 0x80000000, 0, None, 3, 0, None)  # no sharing
+        expect("a file locked by another program", f, f.good[1:], named=True)
+        kernel.CloseHandle(ctypes.c_void_p(handle))
+        expect("the file unlocked", f, f.good)
+
+    f = Folder(base, root, "repaired")
+    good = recording.recordings(base)[0]
+    f.put(BAD + ".jsonl.gz", gzip.compress(plain(good))[:-100])
+    expect("a damaged file", f, f.good, named=True)
+    expect("a damaged file, second scan", f, f.good, named=True)
+    f.put(BAD + ".jsonl.gz", good.read_bytes() if good.name.endswith(".gz") else gzip.compress(good.read_bytes()))
+    expect("the file repaired", f, [BAD, *f.good])
+
+    f = Folder(base, root, "fixed", fresh=True)
+    real, reader = catalog.load, getattr(catalog, "_reader", None)
+
+    def buggy(path):
+        raise KeyError("a bug in the reader")
+
+    catalog.load, catalog._reader = buggy, lambda: 1
+    expect("a bug in the reader", f, [], named=True)
+    catalog.load, catalog._reader = real, reader
+    expect("the bug fixed", f, f.good)
+
+    f = Folder(base, root, "unexplained")
+    cache = f.path / catalog.CACHE_NAME
+    text = json.loads(cache.read_text(encoding="utf-8"))
+    for entry in text["files"].values():
+        entry["game"] = None  # as a cache written before the reasons were kept
+    cache.write_text(json.dumps(text), encoding="utf-8")
+    expect("games an older version gave up on", f, f.good)
+    return problems
+
+
+def check_reasons(base: Path, root: Path, old: Path | None) -> list[str]:
+    """The log says how many recordings aren't listed and why; those reasons are remembered."""
+    f = Folder(base, root, "reasons")
+    text = plain(recording.recordings(base)[0])
+    first = json.loads(text[:text.index(b"\n")])
+    f.put("20990101_000000_game1.jsonl", json.dumps({**first, "nextGameType": "GT_RANKED"}).encode() + text[text.index(b"\n"):])
+    f.put("20990102_000000_game2.jsonl", json.dumps(first).encode() + b"\n")
+    f.put("20990103_000000_nosession.jsonl", text[text.index(b"\n") + 1:])
+    problems = []
+    for scanned in ("first", "second"):
+        ids, log, error = scan(f.path)
+        summary = next((line for line in log if line.startswith("listed ")), "no summary")
+        if error or ids != f.good or not all(x in summary for x in (
+                f"listed {len(f.good)} game(s)", "1 not Battlegrounds (GT_RANKED)", "1 left before the game began",
+                "1 no connection recorded")):
+            problems.append(f"{scanned} scan: {summary}; {error}")
     return problems
 
 

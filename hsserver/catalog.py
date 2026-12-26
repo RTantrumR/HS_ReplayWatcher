@@ -10,13 +10,17 @@ match), so results are cached in ``<folder>/.catalog.json`` by file name, size a
 """
 from __future__ import annotations
 
+import gzip
 import json
 import logging
 import os
 import sys
 import time
+import zlib
+from collections import Counter
 from dataclasses import asdict, dataclass, field
 from datetime import datetime
+from functools import lru_cache
 from pathlib import Path
 
 from .gamestate import GameState
@@ -54,6 +58,10 @@ KEYWORDS = (("T", 190), ("D", 194), ("W", 189), ("R", 1085), ("S", 191), ("P", 3
 TAG_PLAYSTATE, PLAYSTATES_OVER = 17, {4, 5, 6, 8}
 LOCAL_AURORA_PASSWORD = "local"  # what the plugin's local join sends (LocalServer.cs)
 SETTLED_AFTER_S = 2 * 3600  # a recording untouched this long won't be reconnected to (PacketRecorder.ResumeWithinHours)
+
+
+class NotListed(Exception):
+    """A recording that reads well but has no game for the page; says why."""
 
 
 @dataclass
@@ -98,12 +106,23 @@ def _start_time(path: Path) -> str:
 
 def read_game(path: Path) -> Game | None:
     """The catalog entry for one recording, or None if it isn't a real BG game with a watched player."""
-    rec = load(path)
-    if is_local_session(rec) or not is_battlegrounds(rec):
+    try:
+        return _read_game(path)
+    except NotListed:
         return None
+
+
+def _read_game(path: Path) -> Game:
+    rec = load(path)
+    if rec.connect is None:
+        raise NotListed("no connection recorded")
+    if is_local_session(rec):
+        raise NotListed("a local game")
+    if not is_battlegrounds(rec):
+        raise NotListed(f"not Battlegrounds ({rec.connect.get('nextGameType')})")
     s2c = [p for p in rec.packets if p.dir == "S2C"]
     if not any(p.type == POWER_HISTORY for p in s2c):
-        return None
+        raise NotListed("left before the game began")
     gs = GameState()
     player_entities: dict[int, int] = {}
     friendly_id = None
@@ -134,7 +153,7 @@ def read_game(path: Path) -> Game | None:
             rating, change = rc.get("NewRating"), rc.get("RatingChange")
     player = gs.entities.get(player_entities.get(friendly_id, -1))
     if player is None:
-        return None
+        raise NotListed("no choice of the player's recorded")
     hero = gs.entities.get(player.tags.get(TAG_HERO_ENTITY, -1))
     # The board the game ended with, as the client's own Full Stats shows it (verified on the real recording).
     pid = player.tags.get(TAG_PLAYER_ID)
@@ -301,7 +320,8 @@ def _seeds(folder: Path) -> list[Game]:
 
 
 def _read_cache(folder: Path) -> dict[str, dict]:
-    """The folder's cache: file name -> {size, mtime, game} (empty when missing or of another version)."""
+    """The folder's cache: file name -> {size, mtime, game, why, reader}, empty when missing or of another version.
+    Without a game, why says the reason, and reader (after a failed read) which code failed (see _catalogue)."""
     try:
         cache = json.loads((folder / CACHE_NAME).read_text(encoding="utf-8"))
     except (OSError, ValueError):
@@ -309,22 +329,39 @@ def _read_cache(folder: Path) -> dict[str, dict]:
     return cache.get("files", {}) if isinstance(cache, dict) and cache.get("version") == CACHE_VERSION else {}
 
 
+@lru_cache(maxsize=1)
+def _reader() -> int:
+    """A checksum of the code that reads recordings: a file it failed on is worth another try once it changes."""
+    crc = 0
+    for path in sorted(Path(__file__).parent.iterdir()):
+        if path.suffix in (".py", ".json"):
+            crc = zlib.crc32(path.read_bytes(), crc)
+    return crc
+
+
 def _catalogue(path: Path, known: dict | None) -> tuple[Path, dict]:
-    """One recording's cache entry {size, mtime, game}: the known one while the file is as it was, else read from it;
-    and its path, which changes when the recording is compressed here."""
+    """One recording's cache entry (see _read_cache): the known one while the file is as it was, else read from it; and
+    its path, which changes when the recording is compressed here. A failed read is known too while the file and the
+    code are the same; a file that couldn't be opened (in use, no access) raises and is tried again at the next scan."""
     st = path.stat()
-    if known and known.get("size") == st.st_size and known.get("mtime") == st.st_mtime:
-        entry = known.get("game")
+    why = reader = None
+    if (known and known.get("size") == st.st_size and known.get("mtime") == st.st_mtime
+            and (known.get("game") or known.get("why")) and known.get("reader") in (None, _reader())):
+        entry, why, reader = known.get("game"), known.get("why"), known.get("reader")
     else:
         t = time.perf_counter()
+        entry = None
         try:
-            game = read_game(path)
-        except Exception as e:
-            log.warning("skipping %s: %s: %s", path.name, type(e).__name__, e)
-            game = None
-        entry = asdict(game) if game else None
-        if game:
+            entry = asdict(_read_game(path))
             log.info("catalogued %s in %.1f s", path.name, time.perf_counter() - t)
+        except NotListed as e:
+            why = str(e)
+        except Exception as e:
+            if isinstance(e, (OSError, MemoryError)) and not isinstance(e, gzip.BadGzipFile):
+                raise
+            why, reader = f"{type(e).__name__}: {e}", _reader()
+    if reader is not None:
+        log.warning("skipping %s: %s", path.name, why)
     if entry and path.suffix == ".jsonl" and (entry["place"] > 0 or time.time() - st.st_mtime > SETTLED_AFTER_S):
         try:
             path = compress(path)
@@ -332,7 +369,8 @@ def _catalogue(path: Path, known: dict | None) -> tuple[Path, dict]:
             log.info("compressed %s (%d KB)", path.name, st.st_size // 1024)
         except Exception as e:  # listed all the same
             log.warning("could not compress %s: %s: %s", path.name, type(e).__name__, e)
-    return path, {"size": st.st_size, "mtime": st.st_mtime, "game": entry}
+    return path, {"size": st.st_size, "mtime": st.st_mtime, "game": entry, **({"why": why} if why else {}),
+                  **({"reader": reader} if reader is not None else {})}
 
 
 def scan(folder: str | Path, keep: int | None = None, seed: dict[str, dict] | None = None) -> list[Game]:
@@ -349,6 +387,7 @@ def scan(folder: str | Path, keep: int | None = None, seed: dict[str, dict] | No
     fresh: dict[str, dict] = {}
     games: list[Game] = []
     paths: dict[str, Path] = {}
+    unlisted: Counter[str] = Counter()  # why -> how many
     waiting = recordings(folder)  # oldest first
     while waiting:
         path = waiting.pop()
@@ -358,11 +397,14 @@ def scan(folder: str | Path, keep: int | None = None, seed: dict[str, dict] | No
             game = Game(**known["game"]) if known["game"] else None
         except Exception as e:  # whatever is wrong with one recording, the others are listed
             log.warning("skipping %s: %s: %s", path.name, type(e).__name__, e)
+            unlisted["unreadable"] += 1
             continue
         fresh[path.name] = known
         if game:
             games.append(game)
             paths[game.id] = path
+        else:
+            unlisted["unreadable" if "reader" in known else known["why"]] += 1
         if known != was:
             _write_cache(folder, fresh | {p.name: files[p.name] for p in waiting if p.name in files})
             _write_rows(folder / ROWS_NAME,
@@ -380,6 +422,8 @@ def scan(folder: str | Path, keep: int | None = None, seed: dict[str, dict] | No
                 kept.append(g)
         games = kept
     _write_cache(folder, fresh)
+    log.info("listed %d game(s) from %s%s", len(games), folder,
+             "; not listed: " + ", ".join(f"{n} {why}" for why, n in unlisted.most_common()) if unlisted else "")
     games += _seeds(folder)
     games.sort(key=lambda g: g.id, reverse=True)
     _write_rows(folder / ROWS_NAME, games)
