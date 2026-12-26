@@ -3,7 +3,8 @@
 Checks: enUS.json is flat string→string with dotted camelCase keys; every key the C# references exists in enUS.json
 and every enUS key is referenced (dynamic ones, place.N, by their prefix); every other catalog has no key English
 lacks, the same {n} placeholders per key, |4(...) groups with as many forms as its language has (or none: one form),
-and lists the keys it lacks (they render English) and the values left identical to English (for review).
+the same game strings (@KEY) as English and no other @, and lists the keys it lacks (they render English) and the values
+left identical to English (for review).
 Game-string references (@KEY) are checked against the installed client's string tables when they are there.
 
 Usage: python tools/check_strings.py [--strict]   (--strict: a missing key fails, the gate before a release)
@@ -156,6 +157,7 @@ def main() -> int:
         missing = [k for k in en if k not in cat]
         bad_ph = [k for k in cat if k in en and placeholders(cat[k]) != placeholders(en[k])]
         empty = [k for k in cat if not cat[k].strip()]
+        bad_ref = [k for k in cat if k in en and "@" in (cat[k][:1], en[k][:1]) and cat[k] != en[k]]
         bad_plural = [k for k in cat if any(len(g.split(",")) != forms for g in PLURAL_RE.findall(cat[k]))]
         same = [k for k in cat if k in en and cat[k] == en[k] and re.search(r"[A-Za-z]{4,}", en[k])
                 and not en[k].startswith("@")]
@@ -165,6 +167,9 @@ def main() -> int:
             failed = True
         if bad_ph:
             print(f"  {code}: placeholder mismatch: {', '.join(bad_ph)}")
+            failed = True
+        if bad_ref:
+            print(f"  {code}: not the game string English has: {', '.join(bad_ref)}")
             failed = True
         if empty:
             print(f"  {code}: empty values: {', '.join(empty)}")
