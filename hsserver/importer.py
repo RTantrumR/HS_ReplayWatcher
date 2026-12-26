@@ -22,6 +22,7 @@ the detail in it) and for a game read, "id", "hero" (card id), "place", "start" 
 """
 from __future__ import annotations
 
+import _thread
 import argparse
 import base64
 import binascii
@@ -36,6 +37,7 @@ import re
 import shutil
 import sys
 import tempfile
+import threading
 from pathlib import Path
 
 from .packets import PACKET_NAMES
@@ -44,6 +46,7 @@ from .share import scrub_line
 
 MAX_FILE = 32 << 20  # a shared recording (gzipped); real ones are ~1 MB
 MAX_LOG = 1 << 30  # a Power.log (text, a whole session)
+MAX_SECONDS = 600  # for one file, whatever is in it; real ones: a Power.log of 650 MB takes about 60
 MAX_UNPACKED = 128 << 20  # real ones: up to ~11 MB
 MAX_LINE = 8 << 20  # real ones: up to ~0.75 MB
 MAX_LINES = 200_000  # real ones: up to ~5,500
@@ -432,6 +435,31 @@ def import_file(path: Path, into: Path, known: list[Path]) -> list[dict]:
     raise Refused("notReplay")
 
 
+def import_in_time(path: Path, into: Path, known: list[Path]) -> list[dict]:
+    """import_file, a refusal given as a result too, and given up on after MAX_SECONDS."""
+    late = []
+
+    def give_up() -> None:
+        late.append(True)
+        _thread.interrupt_main()  # a KeyboardInterrupt there: no "except Exception" on the way holds it
+
+    timer = threading.Timer(MAX_SECONDS, give_up)
+    timer.daemon = True
+    timer.start()
+    try:
+        return import_file(path, into, known)
+    except Refused as e:
+        return [e.row()]
+    except KeyboardInterrupt:
+        if not late:
+            raise
+        return [Refused("unreadable", "TimeoutError").row()]
+    except Exception as e:  # noqa: BLE001 - one bad file never stops the others
+        return [Refused("unreadable", type(e).__name__).row()]
+    finally:
+        timer.cancel()
+
+
 def main(argv: list[str] | None = None) -> int:
     ap = argparse.ArgumentParser(description="Import shared replays and Power.log files, checked, into a folder.")
     ap.add_argument("files", nargs="+", type=Path)
@@ -441,13 +469,7 @@ def main(argv: list[str] | None = None) -> int:
     args.into.mkdir(parents=True, exist_ok=True)
     out = sys.stdout
     for path in args.files:
-        try:
-            results = import_file(path, args.into, args.known)
-        except Refused as e:
-            results = [e.row()]
-        except Exception as e:  # noqa: BLE001 - one bad file never stops the others
-            results = [Refused("unreadable", type(e).__name__).row()]
-        for r in results:
+        for r in import_in_time(path, args.into, args.known):
             out.write(json.dumps({"file": path.name, **r}, ensure_ascii=False) + "\n")
             out.flush()
     return 0

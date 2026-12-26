@@ -10,7 +10,8 @@ From the first recording, files are made that a hostile sender could send, and e
 in little time: an unknown field, an unknown line kind, bad base64, a wrong length, a protocol field the game doesn't
 have, a cut body, a number of 1 MB, a control character in a card's name, a card id that would break the rows file,
 a game that isn't Battlegrounds, an unknown note, the connection not first, a gzip bomb, millions of empty entries, a
-damaged gzip, and bytes that are no replay at all. Exit code 1 on any wrong result.
+damaged gzip, and bytes that are no replay at all. The importer
+must also give up on a file that takes too long and go on with the next. Exit code 1 on any wrong result.
 """
 from __future__ import annotations
 
@@ -19,6 +20,7 @@ import base64
 import gzip
 import json
 import os
+import subprocess
 import sys
 import tempfile
 import time
@@ -136,6 +138,36 @@ def hostile(lines: list[dict], work: Path) -> list[tuple[str, Path, str]]:
     return cases
 
 
+def slow_log(path: Path) -> Path:
+    """A Power.log the converter would need hours for: it compares each print of the player's options with all the
+    earlier ones."""
+    at, power = "D 12:00:00.0000000 GameState.", "DebugPrintPower() - "
+    lines = ["DebugPrintPowerList() - Count=1", power + "CREATE_GAME", power + "    GameEntity EntityID=1"]
+    lines += [f"DebugPrintOptions() - id={n}" for n in range(200_000)]
+    path.write_text("".join(at + x + "\n" for x in lines), encoding="utf-8")
+    return path
+
+
+def in_time(work: Path, good: Path) -> bool:
+    """The importer as the plugin runs it, given that log and then a real recording: it gives up on the first and
+    imports the second. (Its limit is made short here.)"""
+    code = ("import sys; sys.path.insert(0, sys.argv[1]); from hsserver import importer; importer.MAX_SECONDS = 5; "
+            "sys.exit(importer.main(sys.argv[2:]))")
+    root = str(Path(__file__).resolve().parents[1])
+    into = work / "late"
+    try:
+        done = subprocess.run([sys.executable, "-c", code, root, "--into", str(into),
+                               str(slow_log(work / "Power.log")), str(good)],
+                              stdin=subprocess.DEVNULL, capture_output=True, text=True, encoding="utf-8",
+                              timeout=MAX_SECONDS)
+        got = [json.loads(x)["result"] for x in done.stdout.splitlines()]
+    except subprocess.TimeoutExpired:
+        got = ["still running, stopped"]
+    ok = got == ["refused", "imported"] and len(list(into.iterdir())) == 1
+    print(f"{'ok' if ok else 'FAIL'} a file that takes too long, then a good one: {', '.join(got)}")
+    return ok
+
+
 def main() -> int:
     ap = argparse.ArgumentParser()
     ap.add_argument("recordings", nargs="*", type=Path)
@@ -183,6 +215,7 @@ def main() -> int:
             ok = (r["result"], r["id"]) == expect
             failed += not ok
             print(f"{'ok' if ok else 'FAIL'} {what}: {r['result']} ({r['id']})")
+        failed += not in_time(work, sample)
         for name, path, expect in hostile(lines_of(sample), work):
             started = time.perf_counter()
             got, why = result(path, tmp / "hostile")
