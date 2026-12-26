@@ -157,6 +157,7 @@ namespace HsPuzzleBridge
             };
             try
             {
+                CloseLog(); // a server that ended by itself left it open
                 _log = new StreamWriter(Path.Combine(Paths.BepInExRootPath, "replay_server.log"), false) { AutoFlush = true };
                 _process = new Process { StartInfo = info, EnableRaisingEvents = true };
                 _process.OutputDataReceived += (_, e) => WriteLog(e.Data);
@@ -171,6 +172,7 @@ namespace HsPuzzleBridge
             {
                 Plugin.Log.LogError($"Replay server failed to start ({info.FileName}): {e.Message}");
                 _process = null;
+                CloseLog();
             }
         }
 
@@ -192,6 +194,11 @@ namespace HsPuzzleBridge
             catch (Exception e) { Plugin.Log.LogWarning("Replay server stop: " + e.Message); }
             _process.Dispose();
             _process = null;
+            CloseLog();
+        }
+
+        private static void CloseLog()
+        {
             lock (typeof(ReplayServerProcess)) { _log?.Dispose(); _log = null; }
         }
 
