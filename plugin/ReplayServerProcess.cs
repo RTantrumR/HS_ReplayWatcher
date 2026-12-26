@@ -1,4 +1,5 @@
 using System;
+using System.Collections.Generic;
 using System.Diagnostics;
 using System.IO;
 using System.Net;
@@ -28,6 +29,7 @@ namespace HsPuzzleBridge
         private static Process _scan;
         private static volatile bool _scanDone;
         private static bool _scanAgain;
+        private static readonly Queue<string> ScanTail = new Queue<string>(); // the scan's last messages, for a failure
 
         /// <summary>Catalog the recordings folder in the background (new recordings take a couple of seconds each;
         /// known ones come from the cache): writes recordings/.catalog.txt, then exits. See TakeScanDone. A scan
@@ -52,12 +54,9 @@ namespace HsPuzzleBridge
             {
                 _scan?.Dispose();
                 _scan = new Process { StartInfo = info, EnableRaisingEvents = true };
+                lock (ScanTail) ScanTail.Clear();
                 _scan.OutputDataReceived += (_, __) => { };
-                _scan.ErrorDataReceived += (_, e) =>
-                {
-                    if (e.Data != null && (e.Data.Contains("Error") || e.Data.Contains("skipping") || e.Data.Contains("could not")))
-                        Plugin.Log.LogWarning("Catalog scan: " + e.Data);
-                };
+                _scan.ErrorDataReceived += (_, e) => OnScanMessage(e.Data);
                 _scan.Exited += (_, __) => _scanDone = true;
                 _scan.Start();
                 _scan.BeginOutputReadLine();
@@ -68,6 +67,33 @@ namespace HsPuzzleBridge
                 Plugin.Log.LogWarning($"Catalog scan failed to start ({info.FileName}): {e.Message}");
                 _scan = null;
             }
+        }
+
+        private static void OnScanMessage(string line)
+        {
+            if (line == null) return;
+            lock (ScanTail)
+            {
+                ScanTail.Enqueue(line);
+                if (ScanTail.Count > 15) ScanTail.Dequeue();
+            }
+            if (line.Contains("skipping") || line.Contains("could not")) Plugin.Log.LogWarning("Catalog scan: " + line);
+            else if (line.Contains("catalog listed ")) Plugin.Log.LogInfo("Catalog scan: " + line); // how many games, what isn't listed
+        }
+
+        /// <summary>A scan that failed (or a Python that never got to run it) wrote no rows: say so, with its last words.</summary>
+        private static void LogScanFailure()
+        {
+            try
+            {
+                if (_scan == null || !_scan.HasExited) return; // another one was started meanwhile: never wait for it here
+                _scan.WaitForExit(); // it has exited: this waits for its last messages
+                if (_scan.ExitCode == 0) return;
+                lock (ScanTail)
+                    Plugin.Log.LogError($"Catalog scan failed: {_scan.StartInfo.FileName} exited with code {_scan.ExitCode} (0x{_scan.ExitCode:X8})" +
+                                        (ScanTail.Count > 0 ? ", its last messages:\n" + string.Join("\n", ScanTail) : ", without a message"));
+            }
+            catch (Exception e) { Plugin.Log.LogWarning("Catalog scan result: " + e.Message); }
         }
 
         /// <summary>Give a running scan time to finish (it gzips and deletes in the folders it was started on).</summary>
@@ -82,6 +108,7 @@ namespace HsPuzzleBridge
         {
             if (!_scanDone) return false;
             _scanDone = false;
+            LogScanFailure();
             if (_scanAgain) ScanCatalog();
             return true;
         }
