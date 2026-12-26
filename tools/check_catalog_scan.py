@@ -266,6 +266,43 @@ def check_retry(base: Path, root: Path, old: Path | None) -> list[str]:
     return problems
 
 
+def check_cache(base: Path, root: Path, old: Path | None) -> list[str]:
+    """Whatever is wrong with the cache, the recordings themselves are read again and listed."""
+    f = Folder(base, root, "cache")
+    path = f.path / catalog.CACHE_NAME
+    text, want = path.read_text(encoding="utf-8"), rows(base)
+    name = recording.recordings(f.path)[0].name
+
+    def entry(**change):
+        return lambda c: c["files"].__setitem__(name, {**c["files"][name], **change})
+
+    def game(**change):
+        return lambda c: c["files"][name]["game"].update(change)
+
+    problems = []
+    for what, damage in {
+        "files a list": lambda c: c.update(files=[]), "files null": lambda c: c.update(files=None),
+        "an entry a list": lambda c: c["files"].__setitem__(name, []), "an entry null": lambda c: c["files"].__setitem__(name, None),
+        "a game a list": entry(game=[1]), "a game empty": entry(game={}), "a game a text": entry(game="x"),
+        "no game, the reason a list": entry(game=None, why=[]), "the reader a list": entry(game=None, why="x", reader=[]),
+        "a board null": game(board=None), "a board a text": game(board="abc"), "a card too short": game(board=[["X", 1]]),
+        "a card's attack a text": game(board=[["X", "1", 1, 0, ""]]), "icon tags a list": game(icon_tags=[]),
+        "icon tags of nothing": game(icon_tags={"h0": [[1]]}), "a hero null": game(hero=None), "a place null": game(place=None),
+        "another game's id": game(id="20200101_000000_game1"), "an unknown field": game(extra=1),
+        "a field missing": lambda c: c["files"][name]["game"].pop("hand"),
+    }.items():
+        cache = json.loads(text)
+        damage(cache)
+        path.write_text(json.dumps(cache), encoding="utf-8")
+        (f.path / catalog.ROWS_NAME).unlink(missing_ok=True)
+        _, _, error = scan(f.path)
+        if error or rows(f.path) != want:
+            problems.append(f"{what}: {len(rows(f.path))} rows, not the {len(want)} as they were; {error}")
+        elif path.read_text(encoding="utf-8") != text:
+            problems.append(f"{what}: the cache wasn't repaired")
+    return problems
+
+
 def check_reasons(base: Path, root: Path, old: Path | None) -> list[str]:
     """The log says how many recordings aren't listed and why; those reasons are remembered."""
     f = Folder(base, root, "reasons")

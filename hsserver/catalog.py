@@ -18,7 +18,7 @@ import sys
 import time
 import zlib
 from collections import Counter
-from dataclasses import asdict, dataclass, field
+from dataclasses import asdict, dataclass, field, fields
 from datetime import datetime
 from functools import lru_cache
 from pathlib import Path
@@ -361,9 +361,31 @@ def _read_cache(folder: Path) -> dict[str, dict]:
     Without a game, why says the reason, and reader (after a failed read) which code failed (see _catalogue)."""
     try:
         cache = json.loads((folder / CACHE_NAME).read_text(encoding="utf-8"))
-    except (OSError, ValueError):
+    except (OSError, ValueError, RecursionError):
         return {}
-    return cache.get("files", {}) if isinstance(cache, dict) and cache.get("version") == CACHE_VERSION else {}
+    files = cache.get("files") if isinstance(cache, dict) and cache.get("version") == CACHE_VERSION else None
+    return {name: entry for name, entry in files.items() if isinstance(entry, dict)} if isinstance(files, dict) else {}
+
+
+def _is_game(entry: object, gid: str) -> bool:
+    """Whether a cached entry is game gid as asdict wrote it: anything else is read from the recording again."""
+    def all_of(values: object, *types: type) -> bool:
+        return isinstance(values, list) and len(values) == len(types) and all(map(isinstance, values, types))
+
+    def cards(values: object) -> bool:
+        return isinstance(values, list) and all(all_of(card, str, int, int, int, str) for card in values)
+
+    def texts(values: object) -> bool:
+        return isinstance(values, list) and all(isinstance(text, str) for text in values)
+
+    if not isinstance(entry, dict) or entry.keys() != {f.name for f in fields(Game)} or entry["id"] != gid:
+        return False
+    g = Game(**entry)
+    return (texts([g.start, g.hero]) and all_of([g.place, g.turns, g.minutes], int, int, int)
+            and all(isinstance(rating, (int, type(None))) for rating in (g.rating, g.change))
+            and cards(g.board) and cards(g.hand) and texts(g.hero_powers) and texts(g.trinkets) and texts(g.hp_quest)
+            and isinstance(g.icon_tags, dict) and all(isinstance(tags, list) and all(all_of(pair, int, int) for pair in tags)
+                                                      for tags in g.icon_tags.values()))
 
 
 @lru_cache(maxsize=1)
@@ -383,7 +405,8 @@ def _catalogue(path: Path, known: dict | None) -> tuple[Path, dict]:
     st = path.stat()
     why = reader = None
     if (known and known.get("size") == st.st_size and known.get("mtime") == st.st_mtime
-            and (known.get("game") or known.get("why")) and known.get("reader") in (None, _reader())):
+            and (_is_game(known.get("game"), game_id(path)) if known.get("game") is not None else isinstance(known.get("why"), str))
+            and known.get("reader") in (None, _reader())):
         entry, why, reader = known.get("game"), known.get("why"), known.get("reader")
     else:
         t = time.perf_counter()
