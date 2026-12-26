@@ -1,8 +1,9 @@
 """Replay a recorded game to the real client over the game-server socket.
 
 The client is driven into the game by the plugin's local mode, as a spectator: it can hover but sends no
-moves. After the client's SpectatorHandshake, every recorded S2C packet is sent again on a virtual clock that
-runs from the recorded Handshake at `speed` x real time. Client packets are logged; Ping gets an immediate Pong
+moves. After the client's SpectatorHandshake, every recorded S2C packet is sent again on a virtual clock (ms since the
+recorded Handshake) that runs at `speed` x real time. It starts shortly before the game's first state: the time the game
+server took to get the game ready is skipped (see START_LEAD_MS). Client packets are logged; Ping gets an immediate Pong
 (recorded Pongs are skipped), and the BG side requests the client makes per game entity are answered with the
 latest recorded answer. When the server closes a connection itself it first sends
 SpectatorNotify{SpectatorRemoved{GAMEOVER}}, which lets the client leave without a "connection lost" dialog.
@@ -59,6 +60,7 @@ if TYPE_CHECKING:
 log = logging.getLogger("replay")
 
 HANDSHAKE, SPECTATOR_HANDSHAKE, SPECTATOR_NOTIFY, PING, PONG, USER_UI = 168, 22, 24, 115, 116, 15
+GET_GAME_STATE, GAME_SETUP = 1, 16
 CHOOSE_OPTION, CHOOSE_ENTITIES = 2, 3
 TURN_TIMER, ALL_OPTIONS = 9, 14
 SPECTATOR_REMOVED_GAMEOVER = 1  # SpectatorRemoved.ReasonCode: the client leaves quietly (0 = KICKED shows a popup)
@@ -88,6 +90,12 @@ BLOCK_NOTE = "block "  # recorder note "block TYPE SOURCE TARGET" (plugin Combat
 COMBAT_BASE_MS, COMBAT_PER_ATTACK_MS, COMBAT_ESTIMATE_CAP_MS = 14000.0, 1500.0, 45000.0  # see estimate_combat_ms
 HISTORY_ATTACK = 1  # HistoryBlock.Type.ATTACK
 POINTS_PER_PAGE = 60  # keeps a "points" reply datagram small (~4 KB)
+# The start: GameSetup makes the client load its game scene, which then asks for the game (GetGameState); a state sent before
+# that is lost, the client drops packets it has no handler for yet. So all but GameSetup waits for GetGameState, and the
+# first state (PowerHistory) comes at least this long after the handshake and after GetGameState (at x1): the shortest
+# times in 50 real games, which took 1.3-17.7 s from handshake to state.
+START_LEAD_MS, STATE_LEAD_MS = 1300.0, 450.0
+LOAD_WAIT_LIMIT_S = 30.0  # go on anyway if the client never asks
 # A reconnect (the client crashed or dropped and joined the same game again; see docs/recorder.md): the replay plays
 # up to the drop, then shows the game's "Reconnecting..." / "Reconnected" popup (plugin) for RECONNECT_HALF_S each,
 # with the reset to the reconnected state between them, and goes on from there.
@@ -196,6 +204,10 @@ class ReplayData:
         self.plan, self.blocks, self.power = split_combat_blocks(self.plan)
         log.info("decoded %d PowerHistory packets, the combats split into %d blocks, in %.1f s",
                  len(self.power), len(self.blocks), time.perf_counter() - t)
+        # Where the replay's clock starts, where it waits for the client to load, and the first packet that waits with it.
+        state = next((float(rel) for rel, ptype, _, _ in self.plan if ptype == POWER_HISTORY), 0.0)
+        self.start_vt, self.load_vt = max(0.0, state - START_LEAD_MS), max(0.0, state - STATE_LEAD_MS)
+        self.after_setup = next((i for i, p in enumerate(self.plan) if p[1] != GAME_SETUP), 0)
         self.actions = [p.ms - t0 for p in rec.packets if p.dir == "C2S" and p.type in ACTION_TYPES and p.ms >= t0]
         # When the server asked the player for input, in plan order.
         self.prompts = [rel for rel, ptype, _, _ in self.plan if ptype in (ALL_OPTIONS, ENTITY_CHOICES)]
@@ -602,7 +614,8 @@ class ReplaySession:
         self.received = Counter()
         self.sent = 0
         self.idx = 0  # next plan packet to send
-        self.vt = 0.0  # virtual clock, ms since the recorded Handshake
+        self.vt = data.start_vt  # virtual clock, ms since the recorded Handshake
+        self._loading = True  # the client hasn't asked for the game yet (GetGameState): see START_LEAD_MS
         self._last: float | None = None  # monotonic time vt was last advanced; None until the replay starts
         # Snapshot jump (target vt, forward?) requested by a command and carried out by the replay loop once
         # JUMP_SETTLE_S has passed since the last jump command: commands that arrive before then overwrite it, so a
@@ -661,7 +674,8 @@ class ReplaySession:
         if self._reconnecting:
             pass
         elif not self.waiting_for_combat:
-            self.vt += (now - self._last) * 1000.0 * self.speed
+            ran = (now - self._last) * 1000.0 * self.speed
+            self.vt += min(ran, max(0.0, self.data.load_vt - self.vt)) if self._loading else ran
         else:
             # The client animates the held combat at the replay speed (frozen while paused): measure it in
             # original-speed time, which is how long the original player spent watching it.
@@ -703,6 +717,7 @@ class ReplaySession:
                 self._go_time(float(ms), int(direction or 0))
             elif name == "pastpick":
                 self._pick_done = True
+                self._loading = False
                 self._back_anchor = None
                 if self._after_pick is not None:
                     target, self._after_pick = self._after_pick, None
@@ -1054,6 +1069,11 @@ class ReplaySession:
                         if pk.type == HANDSHAKE:
                             log.warning("player handshake: this server replays to spectators; the client may act")
                         handshake.set()
+                    elif pk.type == GET_GAME_STATE:
+                        log.info("C2S %s: the client has loaded", pk.name)
+                        self._advance()
+                        self._loading = False
+                        self._wake.set()
                     elif pk.type == PING:
                         await send(PONG, b"")
                     elif pk.type in REQUEST_ANSWERS:
@@ -1072,7 +1092,7 @@ class ReplaySession:
             log.info("replaying %d S2C packets, %d replay points (speed x%g, ~%.0f s)",
                      len(plan), len(self.points), self.speed, plan[-1][0] / 1000 if plan else 0)
             self.idx = 0
-            self._last = time.monotonic()
+            self._last = started = time.monotonic()
             finished_logged = False
             while True:  # runs until the client disconnects; at the end it only waits for Backspace
                 self._advance()
@@ -1106,7 +1126,11 @@ class ReplaySession:
                     log.warning("no combat-finished report after %.0f s; continuing", COMBAT_WAIT_LIMIT_S)
                     self.combat_ends_seen = self.combat_ends_sent
                     self._release_combat()
+                if self._loading and time.monotonic() - started > LOAD_WAIT_LIMIT_S:
+                    log.warning("the client hasn't asked for the game after %.0f s; continuing", LOAD_WAIT_LIMIT_S)
+                    self._loading = False
                 while (self.idx < len(plan) and self._due(self.idx) <= self.vt
+                       and not (self._loading and self.idx >= self.data.after_setup)
                        and not self.waiting_for_combat and self._jump is None and self._rest_cut is None):
                     gap = self.data.gap_first.get(self.idx)
                     if gap is not None:
@@ -1140,8 +1164,8 @@ class ReplaySession:
                     finished_logged = False
                 # Sleep until the next packet is due, or until a control command changes the clock/speed.
                 due = self.idx < len(plan) and self.speed > 0
-                if self.waiting_for_combat:
-                    timeout = 1.0  # woken by "combatdone"; poll only for the safety limit
+                if self.waiting_for_combat or (self._loading and self.idx >= self.data.after_setup):
+                    timeout = 1.0  # woken by "combatdone" or GetGameState; poll only for the safety limit
                 else:
                     timeout = (self._due(self.idx) - self.vt) / 1000.0 / self.speed if due else None
                 self._wake.clear()

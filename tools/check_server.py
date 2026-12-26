@@ -136,6 +136,43 @@ class Client:
         return None
 
 
+def check_start(rec: Path, tmp: Path) -> list[str]:
+    """The game's first state comes soon after the join, but never before the client has loaded, and in order."""
+    from hsserver.replay import START_LEAD_MS, STATE_LEAD_MS
+    shutil.copy2(rec, tmp)
+    packets = recording.load(rec).packets
+    joined = next(p for p in packets if p.dir == "C2S" and p.type == HANDSHAKE)
+    sent = [p for p in packets if p.dir == "S2C" and p.type != PONG and p.seq > joined.seq]
+    state = next(p for p in sent if p.type == POWER_HISTORY).ms - joined.ms
+    problems, waits = [], []
+    with Server(tmp) as s:
+        s.watch(game_id(rec))
+        for loads in (0.2, 1.0, 4.0):
+            client = Client(s, loads)
+            came, choice = client.first(POWER_HISTORY), client.first(ENTITY_CHOICES)
+            vt = float(s.ask("status").split("vt=")[1].split(";")[0]) - (time.monotonic() - client.joined - choice) * 1000
+            while client.asked is None:
+                time.sleep(0.05)
+            client.sock.close()
+            waits.append(f"{came:.2f}")
+            if came < client.asked:
+                problems.append(f"loads for {loads} s: the state came {client.asked - came:.2f} s before the client asked")
+            elif came < client.asked + STATE_LEAD_MS / 1000 - 0.05 or came < START_LEAD_MS / 1000 - 0.05:
+                problems.append(f"loads for {loads} s: the state came {came - client.asked:.2f} s after the client asked")
+            soon = max(START_LEAD_MS / 1000, client.asked + STATE_LEAD_MS / 1000)
+            if came > soon + 0.2:
+                problems.append(f"loads for {loads} s: the state came after {came:.2f} s ({soon:.2f} s is enough)")
+            got = [(p, b) for _, p, b in client.packets]
+            if got != [(p.type, p.body) for p in sent[:len(got)]]:
+                problems.append(f"loads for {loads} s: other packets than recorded")
+            recorded = next(p.ms for p in sent if p.type == ENTITY_CHOICES) - joined.ms
+            if abs(vt - recorded) > 200:
+                problems.append(f"loads for {loads} s: the clock reads {vt:.0f} ms at the first choice, recorded at {recorded}")
+            time.sleep(0.2)
+    print(f"     first state after {', '.join(waits)} s (recorded after {state / 1000:.2f} s)")
+    return problems
+
+
 def check_damaged(rec: Path, tmp: Path) -> list[str]:
     """A game that can't be read: the first failure is the answer, until the game is asked for anew."""
     data = rec.read_bytes()
