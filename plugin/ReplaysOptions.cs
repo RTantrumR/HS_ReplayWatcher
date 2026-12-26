@@ -18,9 +18,10 @@ namespace HsPuzzleBridge
     /// - Bottom inset: the replays folder's path and the prefab's Restore Defaults button, as Change folder (the games
     ///   move along), one row above "Don't ask when removing" (Library.NoAskRemove), and, only while that is on, "Don't
     ///   ask when deleting" (Library.NoAskDelete; its tooltip says what it covers). Unticking the first unticks the second.
+    ///   Under them the highlight key (ReplaysOptions.Key.cs).
     /// - Buttons: Open folder (the saved and imported games' folder, in Explorer) and Done. A click outside closes it.
     /// </summary>
-    internal static class ReplaysOptions
+    internal static partial class ReplaysOptions
     {
         private const string SoundMenuPrefab = "OptionsMenu_Sound_phone.prefab:67dc77661d359d84ea46fbe496ee81d7";
         private const float MbPerGame = 1.0f; // a full game (~33 min) is ~1.0 MB gzipped (0.93 MB measured 2026-10-25)
@@ -52,6 +53,7 @@ namespace HsPuzzleBridge
             _noAskDelete.SetChecked(Plugin.NoAskRemove.Value && Plugin.NoAskDelete.Value);
             ShowDeleteLocked();
             if (_folderLabel != null) _folderLabel.Text = Shorten(ReplayLibrary.HasSavedDir ? ReplayLibrary.SavedRoot : Plugin.Recordings);
+            ShowKey();
             UniversalInputManager.Get().SetGameDialogActive(true);
             _root.SetActive(true);
             AnimationUtil.ShowWithPunch(_root, 0.01f * _normalScale, 1.1f * _normalScale, _normalScale, null, noFade: true);
@@ -68,12 +70,13 @@ namespace HsPuzzleBridge
         /// <summary>For the tour: the second box's tooltip, as a hover shows it.</summary>
         internal static void TourTip()
         {
-            if (Shown && _noAskDelete != null) ShowTip(_noAskDelete.transform);
+            if (Shown && _noAskDelete != null) ShowDeleteTip();
         }
 
         public static void Hide()
         {
             if (!Shown) return;
+            StopWaiting(KeyCode.None);
             HideTip();
             UniversalInputManager.Get().SetGameDialogActive(false);
             _root.SetActive(false);
@@ -130,6 +133,7 @@ namespace HsPuzzleBridge
                 Fit.Label(keepLabel);
                 _keepLabel = CopyText(keepLabel, "KeepValue");
                 _folderLabel = CopyText(keepLabel, "FolderPath");
+                _keyLabel = CopyText(keepLabel, "HighlightKeyLabel");
                 _keepTitle = keepLabel;
             }
             if (_keep != null)
@@ -173,7 +177,7 @@ namespace HsPuzzleBridge
                 _deleteLabel = _noAskDelete.m_uberText;
                 _labelColor = _deleteLabel != null ? _deleteLabel.TextColor : Color.white;
                 // The slider's texts are dimmer in the prefab: as bright as these.
-                foreach (var text in new[] { _keepTitle, _keepLabel, _folderLabel })
+                foreach (var text in new[] { _keepTitle, _keepLabel, _folderLabel, _keyLabel })
                     if (text != null) text.TextColor = _labelColor;
                 _noAskRemove.AddEventListener(UIEventType.RELEASE, e =>
                 {
@@ -191,12 +195,13 @@ namespace HsPuzzleBridge
                     if (!Plugin.NoAskRemove.Value) _noAskDelete.SetChecked(false);
                     Plugin.NoAskDelete.Value = _noAskDelete.IsChecked();
                 });
-                _noAskDelete.AddEventListener(UIEventType.ROLLOVER, e => ShowTip(_noAskDelete.transform));
+                _noAskDelete.AddEventListener(UIEventType.ROLLOVER, e => ShowDeleteTip());
                 _noAskDelete.AddEventListener(UIEventType.ROLLOUT, e => HideTip());
             }
 
             KeepRow(t);
             FolderRow(t, restore);
+            KeyRow(restore);
 
             // The double button: Open folder and Done.
             Button(t, "Button_left", "ButtonText_left", Strings.T("options.openFolder"), OpenFolder);
@@ -322,7 +327,12 @@ namespace HsPuzzleBridge
             tr.position = new Vector3((x0 + x1) / 2f, tr.position.y, z);
         }
 
-        private static void ShowTip(Transform at)
+        private static void ShowDeleteTip() =>
+            ShowTip("options.tip.title", "options.tip.body",
+                    (Bounds(_noAskRemove.transform).center.z + Bounds(_noAskDelete.transform).center.z) / 2f);
+
+        /// <summary>A tooltip in the bottom inset's empty right half: level with z, or standing on it (above).</summary>
+        private static void ShowTip(string title, string body, float z, bool above = false)
         {
             HideTip();
             if (_tipZone == null || _tipZone.tooltipPrefab == null)
@@ -330,11 +340,10 @@ namespace HsPuzzleBridge
                 Plugin.Log.LogWarning("Replay settings: no tooltip prefab");
                 return;
             }
-            _tip = _tipZone.ShowTooltip(Strings.T("options.tip.title"), Strings.T("options.tip.body"), 0.7f);
+            _tip = _tipZone.ShowTooltip(Strings.T(title), Strings.T(body), 0.7f);
             if (_tip == null) return;
-            // The zone leaves the panel where it was made: it goes in the bottom inset's empty right half, level
-            // with the two boxes as drawn (a checkbox's parts sit well off its origin), TipWidth of the frame wide,
-            // and nearer to the camera than the Change folder button, which it overlaps.
+            // The zone leaves the panel where it was made: it goes beside the rows as drawn (a checkbox's parts sit well
+            // off its origin), TipWidth of the frame wide, and nearer to the camera than the buttons, which it can cover.
             var tr = _tip.transform;
             LayerUtils.SetLayer(_tip.gameObject, _root.layer);
             tr.rotation = _root.transform.rotation;
@@ -342,13 +351,13 @@ namespace HsPuzzleBridge
             var frame = Bounds(Find(_root.transform, "OptionFrame"));
             var tip = Bounds(tr);
             if (frame.size.x > 0f && tip.size.x > 0f) tr.localScale = Vector3.one * (TipWidth * frame.size.x / tip.size.x);
-            float x = frame.size.x > 0f ? frame.center.x + frame.size.x * 0.25f : at.position.x;
-            float z = (Bounds(_noAskRemove.transform).center.z + Bounds(_noAskDelete.transform).center.z) / 2f;
-            tr.position = new Vector3(x, at.position.y + 2f, z);
+            var box = _noAskDelete.transform.position;
+            float x = frame.size.x > 0f ? frame.center.x + frame.size.x * 0.25f : box.x;
+            tr.position = new Vector3(x, box.y + 2f, z);
             tip = Bounds(tr);
             var button = Bounds(Find(_root.transform, "RestoreDefaultButton"));
             float raise = Mathf.Clamp(button.max.y + 0.5f - tip.min.y, 0f, 2f * button.size.y);
-            tr.position += new Vector3(x - tip.center.x, raise, z - tip.center.z);
+            tr.position += new Vector3(x - tip.center.x, raise, z - (above ? tip.min.z : tip.center.z));
         }
 
         private const float TipWidth = 0.34f;

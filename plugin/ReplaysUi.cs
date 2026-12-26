@@ -219,7 +219,7 @@ namespace HsPuzzleBridge
                 _title.GameStringLookup = false;
                 _title.Text = title;
             }
-            if (Input.GetKeyDown(Plugin.UiDumpKey.Value) && Input.GetKey(KeyCode.LeftAlt))
+            if (KeyRules.Pressed(Plugin.UiDumpKey.Value) && Input.GetKey(KeyCode.LeftAlt))
             {
                 Plugin.Instance.Config.Reload();
                 Layout.Current = Layout.Load();

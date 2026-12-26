@@ -13,6 +13,7 @@ namespace HsPuzzleBridge
     /// While the pointer is over the panel it answers mouse-button queries itself with "not pressed"; a button
     /// pressed on the panel stays hidden until it is released, wherever that happens. A press that started on
     /// the board is left alone, so a card dragged over the panel and released there still drops.
+    /// The keyboard is hidden from the game while the settings popup takes a key (<see cref="ReplaysOptions.TakesKeys"/>).
     /// </summary>
     internal sealed class PanelInputBlock : IInput
     {
@@ -74,11 +75,11 @@ namespace HsPuzzleBridge
             return true;
         }
 
-        // Pointer position and keys stay with UnityInput.
+        // The pointer's position stays with UnityInput.
         public bool GetMousePosition(out Vector3 position) { position = Vector3.zero; return false; }
-        public bool GetAnyKey(out bool value) { value = false; return false; }
-        public bool GetKey(KeyCode keycode, out bool value) { value = false; return false; }
-        public bool GetKeyDown(KeyCode keycode, out bool value) { value = false; return false; }
-        public bool GetKeyUp(KeyCode keycode, out bool value) { value = false; return false; }
+        public bool GetAnyKey(out bool value) { value = false; return ReplaysOptions.TakesKeys; }
+        public bool GetKey(KeyCode keycode, out bool value) { value = false; return ReplaysOptions.TakesKeys; }
+        public bool GetKeyDown(KeyCode keycode, out bool value) { value = false; return ReplaysOptions.TakesKeys; }
+        public bool GetKeyUp(KeyCode keycode, out bool value) { value = false; return ReplaysOptions.TakesKeys; }
     }
 }

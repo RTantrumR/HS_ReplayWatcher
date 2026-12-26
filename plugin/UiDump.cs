@@ -32,7 +32,7 @@ namespace HsPuzzleBridge
 
         public static void Update()
         {
-            if (!Input.GetKeyDown(Plugin.UiDumpKey.Value)) return;
+            if (!KeyRules.Pressed(Plugin.UiDumpKey.Value)) return;
             if (!Input.GetKey(KeyCode.LeftControl) && !Input.GetKey(KeyCode.RightControl)) return;
             try
             {

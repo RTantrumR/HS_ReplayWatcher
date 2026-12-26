@@ -302,6 +302,7 @@ namespace HsPuzzleBridge
     [HarmonyPatch(typeof(ChatMgr), nameof(ChatMgr.HandleGUIInput))]
     internal static class EnterStepsOnly
     {
-        private static bool Prefix(ChatMgr __instance) => !ReplaySpeed.InLocalGame || __instance.IsChatLogUIShowing();
+        private static bool Prefix(ChatMgr __instance) =>
+            !ReplaysOptions.TakesKeys && (!ReplaySpeed.InLocalGame || __instance.IsChatLogUIShowing());
     }
 }

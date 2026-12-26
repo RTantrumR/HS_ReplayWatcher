@@ -98,7 +98,7 @@ namespace HsPuzzleBridge
 
         public static void Update()
         {
-            if (ReplaySpeed.InLocalGame && Input.GetKeyDown(Plugin.PanelToggleKey.Value)) Visible = !Visible;
+            if (ReplaySpeed.InLocalGame && KeyRules.Pressed(Plugin.PanelToggleKey.Value)) Visible = !Visible;
             if (!Wanted || !ReplayTimeline.Ready || _failed)
             {
                 Hide();

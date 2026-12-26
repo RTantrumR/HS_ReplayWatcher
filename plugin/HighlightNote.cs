@@ -27,7 +27,7 @@ namespace HsPuzzleBridge
 
         public static void Update()
         {
-            if (_turn == 0 && !Input.GetKeyDown(Plugin.HighlightKey.Value)) return;
+            if (_turn == 0 && !KeyRules.Pressed(Plugin.HighlightKey.Value)) return;
             try { Hold(); }
             catch (Exception e)
             {

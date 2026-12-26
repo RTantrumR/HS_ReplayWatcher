@@ -162,7 +162,7 @@ namespace HsPuzzleBridge
         public static void Update()
         {
             if (!ReplaysUi.PageShown) { Visible = false; return; }
-            if (Input.GetKeyDown(Plugin.EditorKey.Value))
+            if (KeyRules.Pressed(Plugin.EditorKey.Value))
             {
                 Visible = !Visible;
                 if (Visible)

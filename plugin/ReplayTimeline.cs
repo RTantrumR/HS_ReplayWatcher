@@ -340,7 +340,7 @@ namespace HsPuzzleBridge
         /// <summary>Per frame from Plugin.Update: fetching the points, the preview.</summary>
         public static void Update()
         {
-            if (ReplaysUi.PageShown && !ReplaySpeed.InLocalGame && Input.GetKeyDown(Plugin.PanelToggleKey.Value))
+            if (ReplaysUi.PageShown && !ReplaySpeed.InLocalGame && KeyRules.Pressed(Plugin.PanelToggleKey.Value))
                 TogglePreview(ReplayLibrary.Entries.Count > 0 ? ReplayLibrary.Entries[0].Id : null);
             UpdatePreview();
             if (!Active)
