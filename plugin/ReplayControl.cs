@@ -6,6 +6,7 @@ using System.Linq;
 using System.Net.Sockets;
 using System.Text;
 using System.Threading;
+using HarmonyLib;
 using UnityEngine;
 
 namespace HsPuzzleBridge
@@ -54,13 +55,22 @@ namespace HsPuzzleBridge
             try { UIStatus.Get()?.AddInfo(text); } catch (Exception e) { Plugin.Log.LogWarning("UIStatus: " + e.Message); }
         }
 
+        /// <summary>The player is writing in one of the game's text fields (the chat): the keys are text, not ours. True for
+        /// a frame after the field has closed too: the Enter that sends a message closes it, maybe before this runs.</summary>
+        public static bool Typing { get; private set; }
+        private static bool _fieldOpen;
+
         public static void Update()
         {
             bool inGame = ReplaySpeed.InLocalGame;
+            bool fieldOpen = (inGame || ReplaysUi.PageShown) && UniversalInputManager.Get()?.IsTextInputActive() == true;
+            Typing = fieldOpen || _fieldOpen;
+            _fieldOpen = fieldOpen;
             if (inGame)
             {
                 string cmd = null;
-                if (Input.GetKeyDown(KeyCode.KeypadPlus) || Input.GetKeyDown(KeyCode.Equals) || Input.GetKeyDown(KeyCode.Plus))
+                if (Typing) { }
+                else if (Input.GetKeyDown(KeyCode.KeypadPlus) || Input.GetKeyDown(KeyCode.Equals) || Input.GetKeyDown(KeyCode.Plus))
                     cmd = "faster";
                 else if (Input.GetKeyDown(KeyCode.KeypadMinus) || Input.GetKeyDown(KeyCode.Minus))
                     cmd = "slower";
@@ -285,5 +295,13 @@ namespace HsPuzzleBridge
         }
 
         public static void Shutdown() => Reset();
+    }
+
+    /// <summary>In a replay Enter is a step, so it doesn't also open the chat with the last player written to, as it does
+    /// in the game: the chat would take every key after it. The friends list still opens the chat.</summary>
+    [HarmonyPatch(typeof(ChatMgr), nameof(ChatMgr.HandleGUIInput))]
+    internal static class EnterStepsOnly
+    {
+        private static bool Prefix(ChatMgr __instance) => !ReplaySpeed.InLocalGame || __instance.IsChatLogUIShowing();
     }
 }

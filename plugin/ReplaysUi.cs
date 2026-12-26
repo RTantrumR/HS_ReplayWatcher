@@ -225,8 +225,9 @@ namespace HsPuzzleBridge
             }
             ShowSet(Current);
             if (_pageShown) PlaceBugButton(Layout.Current);
-            // Ctrl+V on the page imports copied replay files (not while a popup or a window of ours is up).
-            if (_pageShown && Input.GetKeyDown(KeyCode.V) && (Input.GetKey(KeyCode.LeftControl) || Input.GetKey(KeyCode.RightControl))
+            // Ctrl+V on the page imports copied replay files (not while a popup or a window of ours is up,
+            // nor into the chat).
+            if (_pageShown && !ReplayControl.Typing && Input.GetKeyDown(KeyCode.V) && (Input.GetKey(KeyCode.LeftControl) || Input.GetKey(KeyCode.RightControl))
                 && !ReplaysOptions.Shown && !FolderPicker.Open && DialogManager.Get()?.ShowingDialog() != true)
                 PasteImport();
             HidePortraitNames();
