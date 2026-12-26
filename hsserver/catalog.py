@@ -301,7 +301,33 @@ def _read_cache(folder: Path) -> dict[str, dict]:
         cache = json.loads((folder / CACHE_NAME).read_text(encoding="utf-8"))
     except (OSError, ValueError):
         return {}
-    return cache.get("files", {}) if cache.get("version") == CACHE_VERSION else {}
+    return cache.get("files", {}) if isinstance(cache, dict) and cache.get("version") == CACHE_VERSION else {}
+
+
+def _catalogue(path: Path, known: dict | None) -> tuple[Path, dict]:
+    """One recording's cache entry {size, mtime, game}: the known one while the file is as it was, else read from it;
+    and its path, which changes when the recording is compressed here."""
+    st = path.stat()
+    if known and known.get("size") == st.st_size and known.get("mtime") == st.st_mtime:
+        entry = known.get("game")
+    else:
+        t = time.perf_counter()
+        try:
+            game = read_game(path)
+        except Exception as e:
+            log.warning("skipping %s: %s: %s", path.name, type(e).__name__, e)
+            game = None
+        entry = asdict(game) if game else None
+        if game:
+            log.info("catalogued %s in %.1f s", path.name, time.perf_counter() - t)
+    if entry and path.suffix == ".jsonl" and (entry["place"] > 0 or time.time() - st.st_mtime > SETTLED_AFTER_S):
+        try:
+            path = compress(path)
+            st = path.stat()
+            log.info("compressed %s (%d KB)", path.name, st.st_size // 1024)
+        except Exception as e:  # listed all the same
+            log.warning("could not compress %s: %s: %s", path.name, type(e).__name__, e)
+    return path, {"size": st.st_size, "mtime": st.st_mtime, "game": entry}
 
 
 def scan(folder: str | Path, keep: int | None = None, seed: dict[str, dict] | None = None) -> list[Game]:
@@ -318,33 +344,16 @@ def scan(folder: str | Path, keep: int | None = None, seed: dict[str, dict] | No
     games: list[Game] = []
     paths: dict[str, Path] = {}
     for path in recordings(folder):
-        st = path.stat()
-        key = {"size": st.st_size, "mtime": st.st_mtime}
-        known = files.get(path.name) or (seed or {}).get(path.name)
-        if known and known.get("size") == key["size"] and known.get("mtime") == key["mtime"]:
-            entry = known.get("game")
-        else:
-            t = time.perf_counter()
-            try:
-                game = read_game(path)
-            except (ValueError, KeyError, IndexError) as e:
-                log.warning("skipping %s: %s", path.name, e)
-                game = None
-            entry = asdict(game) if game else None
-            if game:
-                log.info("catalogued %s in %.1f s", path.name, time.perf_counter() - t)
-        if entry and path.suffix == ".jsonl" and (entry["place"] > 0 or time.time() - st.st_mtime > SETTLED_AFTER_S):
-            try:
-                path = compress(path)
-                st = path.stat()
-                key = {"size": st.st_size, "mtime": st.st_mtime}
-                log.info("compressed %s (%d KB)", path.name, st.st_size // 1024)
-            except OSError as e:
-                log.warning("could not compress %s: %s", path.name, e)
-        fresh[path.name] = {**key, "game": entry}
-        if entry:
-            games.append(Game(**entry))
-            paths[entry["id"]] = path
+        try:
+            path, known = _catalogue(path, files.get(path.name) or (seed or {}).get(path.name))
+            game = Game(**known["game"]) if known["game"] else None
+        except Exception as e:  # whatever is wrong with one recording, the others are listed
+            log.warning("skipping %s: %s: %s", path.name, type(e).__name__, e)
+            continue
+        fresh[path.name] = known
+        if game:
+            games.append(game)
+            paths[game.id] = path
     if keep is not None and keep > 0:
         games.sort(key=lambda g: g.id, reverse=True)
         kept = games[:keep]
@@ -370,17 +379,28 @@ def scan(folder: str | Path, keep: int | None = None, seed: dict[str, dict] | No
 
 def _write_rows(path: Path, games: list[Game]) -> None:
     """The rows file, replaced whole (the plugin reads it at any moment, and writes it itself when a game is saved)."""
-    text = "\n".join(row(g) for g in games)
+    data = "\n".join(row(g) for g in games).encode("utf-8")
     try:
-        if not path.is_file() or path.read_text(encoding="utf-8") != text:
+        if not path.is_file() or path.read_bytes() != data:
             tmp = path.with_name(path.name + ".tmp")
-            tmp.write_text(text, encoding="utf-8", newline="\n")
-            os.replace(tmp, path)
+            tmp.write_bytes(data)
+            _replace(tmp, path)
     except OSError as e:
         log.warning("could not write %s: %s", path, e)
 
 
-def main() -> None:
+def _replace(tmp: Path, path: Path) -> None:
+    """os.replace, tried for a second: Windows refuses it while another program (the plugin, an antivirus) has either
+    file open."""
+    for wait in (0.05, 0.1, 0.2, 0.3, 0.4):
+        try:
+            return os.replace(tmp, path)
+        except PermissionError:
+            time.sleep(wait)
+    os.replace(tmp, path)
+
+
+def main() -> int:
     logging.basicConfig(level=logging.INFO, format="%(asctime)s %(name)s %(message)s", datefmt="%H:%M:%S")
     import argparse
     ap = argparse.ArgumentParser(description="Catalog the replayable games of a recordings folder.")
@@ -390,15 +410,19 @@ def main() -> None:
     ap.add_argument("--logs", help="also catalog this folder of games converted from Power.log (python -m hsserver.powerlog; "
                                    "its own catalog files, nothing deleted)")
     args = ap.parse_args()
-    for g in scan(args.folder, args.keep):
-        print(g)
-    if args.saved and Path(args.saved).is_dir():
-        for g in scan(args.saved, seed=_read_cache(Path(args.folder))):
-            print("saved:", g)
-    if args.logs and Path(args.logs).is_dir():
-        for g in scan(args.logs):
-            print("logs:", g)
+    failed = False
+    for name, folder in (("", args.folder), ("saved: ", args.saved), ("logs: ", args.logs)):
+        if name and not (folder and Path(folder).is_dir()):
+            continue
+        try:
+            for g in scan(folder, keep=None if name else args.keep,
+                          seed=_read_cache(Path(args.folder)) if name == "saved: " else None):
+                print(f"{name}{g!a}")
+        except Exception:  # the other folders' games are listed all the same
+            log.exception("Error: could not catalog %s", folder)
+            failed = True
+    return 1 if failed else 0
 
 
 if __name__ == "__main__":
-    main()
+    raise SystemExit(main())

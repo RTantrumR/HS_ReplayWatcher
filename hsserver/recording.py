@@ -66,6 +66,9 @@ def recordings(folder: str | Path) -> list[Path]:
     """Every recording in folder, one per id (an uncompressed one wins: it may still be written to)."""
     by_id: dict[str, Path] = {}
     for path in sorted(Path(folder).glob("*.jsonl.gz")) + sorted(Path(folder).glob("*.jsonl")):
+        if path.is_dir():
+            log.warning("skipping %s: a folder, not a recording", path.name)
+            continue
         by_id[game_id(path)] = path
     return [by_id[k] for k in sorted(by_id)]
 

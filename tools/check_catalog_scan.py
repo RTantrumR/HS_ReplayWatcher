@@ -1,0 +1,203 @@
+"""Check that the catalog scan lists every game it can read, whatever else lies in the recordings folder.
+
+Works on copies of the given recordings in a temporary folder: damaged files put beside them must cost only
+themselves and stay as they were on disk. With --old, the rows are also compared with those another checkout's
+scan makes of the same recordings. Two or three short games are enough.
+
+    python tools/check_catalog_scan.py <recording or folder> [...] [--old <another checkout>]
+"""
+from __future__ import annotations
+
+import argparse
+import gzip
+import logging
+import shutil
+import subprocess
+import sys
+import tempfile
+import threading
+import time
+from pathlib import Path
+
+sys.path.insert(0, str(Path(__file__).resolve().parents[1]))
+
+from hsserver import catalog, recording  # noqa: E402
+
+BAD = "20990101_000000_game9"  # the damaged file's id: the newest, so nothing hides behind the good games
+
+
+class Messages(logging.Handler):
+    """What the scan logged (the plugin passes it on to its own log)."""
+
+    def __init__(self):
+        super().__init__()
+        self.lines: list[str] = []
+
+    def emit(self, record):
+        self.lines.append(record.getMessage())
+
+
+def scan(folder: Path, **kw) -> tuple[list[str], list[str], str]:
+    """The ids in the rows file after a scan of folder, what the scan logged, and the exception that ended it."""
+    seen, error = Messages(), ""
+    logging.getLogger().addHandler(seen)
+    try:
+        catalog.scan(folder, **kw)
+    except Exception as e:  # noqa: BLE001
+        error = f"the scan was aborted by {type(e).__name__}: {e}"
+    finally:
+        logging.getLogger().removeHandler(seen)
+    return listed(folder), seen.lines, error
+
+
+def rows(folder: Path) -> list[str]:
+    path = folder / catalog.ROWS_NAME
+    return path.read_text(encoding="utf-8").splitlines() if path.is_file() else []
+
+
+def listed(folder: Path) -> list[str]:
+    return [line.split("|")[0] for line in rows(folder)]
+
+
+def plain(path: Path) -> bytes:
+    """A recording's lines."""
+    return gzip.decompress(path.read_bytes()) if path.name.endswith(".gz") else path.read_bytes()
+
+
+def damaged(good: Path) -> dict[str, tuple[str, bytes | None]]:
+    """What can go wrong with a file -> its suffix and content (None: a folder)."""
+    text = plain(good)
+    packed = gzip.compress(text, 6)
+    first = text.index(b"\n") + 1
+    return {
+        "a .gz of zeros": (".jsonl.gz", bytes(len(packed))),
+        "a .gz cut short": (".jsonl.gz", packed[:len(packed) // 2]),
+        "a .gz damaged inside": (".jsonl.gz", packed[:5000] + b"\x55" * 400 + packed[5400:]),
+        "an empty .gz": (".jsonl.gz", b""),
+        "a file of zeros": (".jsonl", bytes(4096)),
+        "an empty file": (".jsonl", b""),
+        "a line that is a number": (".jsonl", text[:first] + b"12\n"),
+        "a packet that isn't one": (".jsonl", text[:first] + b'{"kind":"packet","seq":1,"ms":1,"dir":"S2C","type":19,"body":"/////w=="}\n'),
+        "a folder": (".jsonl", None),
+    }
+
+
+class Folder:
+    """A temporary recordings folder: the good games, already known to its catalog unless fresh."""
+
+    def __init__(self, base: Path, root: Path, name: str, fresh: bool = False):
+        self.path = root / name
+        shutil.copytree(base, self.path, ignore=shutil.ignore_patterns(".catalog.txt", *([".catalog*"] if fresh else [])))
+        self.good = sorted((recording.game_id(p) for p in recording.recordings(self.path)), reverse=True)
+
+    def put(self, name: str, content: bytes | None) -> Path:
+        path = self.path / name
+        if content is None:
+            path.mkdir()
+        else:
+            path.write_bytes(content)
+        return path
+
+
+def check_same_rows(base: Path, root: Path, old: Path | None) -> list[str]:
+    """Good recordings give the rows they always gave."""
+    f = Folder(base, root, "same", fresh=True)
+    ids, _, error = scan(f.path)
+    problems = [error] if error else []
+    if ids != f.good:
+        problems.append(f"listed {ids}, not {f.good}")
+    if old:
+        g = Folder(base, root, "same_old", fresh=True)
+        subprocess.run([sys.executable, "-m", "hsserver.catalog", str(g.path)], cwd=old, check=True, capture_output=True)
+        if rows(f.path) != rows(g.path):
+            problems.append("the rows differ from the other checkout's")
+    return problems
+
+
+def check_damaged(base: Path, root: Path, old: Path | None) -> list[str]:
+    """A damaged file costs only itself: the good games are listed, it stays as it was, the log names it."""
+    problems = []
+    good = recording.recordings(base)[0]
+    for i, (what, (suffix, content)) in enumerate(damaged(good).items()):
+        f = Folder(base, root, f"bad{i}")
+        bad = f.put(BAD + suffix, content)
+        ids, log, error = scan(f.path)
+        if error or ids != f.good:
+            problems.append(f"{what}: {len(ids)} of {len(f.good)} good games listed; {error}")
+        if not bad.exists() or (content is not None and bad.read_bytes() != content):
+            problems.append(f"{what}: the file was changed")
+        if content and not any(bad.name in line for line in log):
+            problems.append(f"{what}: the log doesn't name it")
+    return problems
+
+
+def check_first_scan(base: Path, root: Path, old: Path | None) -> list[str]:
+    """Every kind of damaged file at once, in a folder never scanned before."""
+    f = Folder(base, root, "first", fresh=True)
+    good = recording.recordings(base)[0]
+    for i, (suffix, content) in enumerate(damaged(good).values()):
+        f.put(f"209901{i + 1:02d}_000000_game{i}{suffix}", content)
+    ids, _, error = scan(f.path)
+    return [f"{len(ids)} of {len(f.good)} good games listed; {error}"] if error or ids != f.good else []
+
+
+def check_gone(base: Path, root: Path, old: Path | None) -> list[str]:
+    """A recording deleted or moved while the scan runs."""
+    f = Folder(base, root, "gone")
+    real = catalog.recordings
+    catalog.recordings = lambda folder: [*real(folder), Path(folder) / (BAD + ".jsonl.gz")]
+    try:
+        ids, _, error = scan(f.path)
+    finally:
+        catalog.recordings = real
+    return [f"{len(ids)} of {len(f.good)} games listed; {error}"] if error or ids != f.good else []
+
+
+def check_rows_file(base: Path, root: Path, old: Path | None) -> list[str]:
+    """The rows file itself damaged, or open in another program while it is replaced."""
+    problems = []
+    f = Folder(base, root, "rowsbad")
+    f.put(catalog.ROWS_NAME, b"\xff\xfe\x00\xd8 not text")
+    _, _, error = scan(f.path)
+    if error or [line.split(b"|")[0].decode() for line in (f.path / catalog.ROWS_NAME).read_bytes().splitlines()] != f.good:
+        problems.append(f"a damaged rows file wasn't replaced; {error}")
+    f = Folder(base, root, "rowsopen")
+    held = open(f.put(catalog.ROWS_NAME, b"old"), "rb")
+    threading.Timer(0.4, held.close).start()
+    ids, _, error = scan(f.path)
+    if error or ids != f.good:
+        problems.append(f"a rows file open for 0.4 s wasn't replaced; {error}")
+    held.close()
+    return problems
+
+
+def main() -> int:
+    ap = argparse.ArgumentParser(description=__doc__, formatter_class=argparse.RawDescriptionHelpFormatter)
+    ap.add_argument("recordings", nargs="+", type=Path)
+    ap.add_argument("--old", type=Path, help="another checkout whose rows must be the same")
+    args = ap.parse_args()
+    logging.getLogger().setLevel(logging.INFO)
+    failed = 0
+    checks = [(name[6:], f) for name, f in globals().items() if name.startswith("check_")]
+    with tempfile.TemporaryDirectory(ignore_cleanup_errors=True) as tmp:
+        base, root = Path(tmp) / "base", Path(tmp)
+        base.mkdir()
+        for arg in args.recordings:
+            for path in recording.recordings(arg) if arg.is_dir() else [arg]:
+                shutil.copy2(path, base)
+        catalog.scan(base)  # known games: the checks don't read them again unless they need to
+        for name, check in checks:
+            t = time.perf_counter()
+            try:
+                problems = check(base, root, args.old)
+            except Exception as e:  # noqa: BLE001
+                problems = [f"the check stopped: {type(e).__name__}: {e}"]
+            print(f"{'FAIL' if problems else 'ok  '} {name} ({time.perf_counter() - t:.1f} s): {check.__doc__.splitlines()[0]}"
+                  + "".join(f"\n     {p}" for p in problems))
+            failed += bool(problems)
+    print(f"{len(checks) - failed}/{len(checks)} ok")
+    return 1 if failed else 0
+
+
+if __name__ == "__main__":
+    raise SystemExit(main())
