@@ -325,8 +325,7 @@ namespace HsPuzzleBridge
             else t.Text.Alignment = align;
             float centre = align == UberText.AlignmentOptions.Right ? x - trail - w / 2f
                          : align == UberText.AlignmentOptions.Left ? x + w / 2f : x - trail / 2f;
-            var textCentre = Traverse.Create(t.Text).Method("GetTextCenter").GetValue<Vector3>();
-            var off = _strip.InverseTransformVector(tr.TransformVector(textCentre));
+            var off = _strip.InverseTransformVector(tr.TransformVector(TextCentre(t.Text)));
             tr.localPosition = new Vector3(centre - off.x, 0.5f, z - off.z);
             float h = l.StripPlateH * (style != 0 && t.Text.IsMultiLine() ? 2f : 1f);
             SetPlate(_strip, AnyBuiltRow(), true, t, style, new Vector3(centre, 0.35f, z), w, h);

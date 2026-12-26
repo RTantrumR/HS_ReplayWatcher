@@ -22,6 +22,9 @@ namespace HsPuzzleBridge
             public List<ReplayLibrary.Minion> Entries;
             public Transform Icon;
             public RowText Count;
+            public readonly List<Transform> Backs = new List<Transform>();
+            public readonly List<Held> Laid = new List<Held>(); // the icon, its backs and the count, where they were last put
+            public bool Settled; // the icon came out the same twice running
             public List<Actor> Cards; // null until the hand first opens
             public GameObject Panel; // the paper behind the open hand (a copy of the card's PaperBg)
             public Tile9Mesh PanelTile;
@@ -29,6 +32,27 @@ namespace HsPuzzleBridge
             public float Slide; // 0 folded under the card .. 1 out (eased with Ease)
             public float CardTop, CardBottom; // a resting card's renderers above and below its position (row units)
             public float CardW; // a card's width at HandCardsH (row units)
+        }
+
+        /// <summary>A piece and where it was last put.</summary>
+        private sealed class Held
+        {
+            private readonly Transform _t;
+            private Vector3 _at, _scale;
+            public Held(Transform t) { _t = t; }
+
+            /// <summary>It is still there.</summary>
+            public bool InPlace => _t.localPosition == _at && _t.localScale == _scale;
+
+            /// <summary>Notes where it is now; whether that is where it was noted before (within a hundredth of a pixel).</summary>
+            public bool Note()
+            {
+                Vector3 at = _t.localPosition, scale = _t.localScale;
+                bool same = (at - _at).sqrMagnitude < 1e-6f && (scale - _scale).sqrMagnitude < 1e-6f;
+                _at = at;
+                _scale = scale;
+                return same;
+            }
         }
 
         private const int ClassicCardBack = 0;
@@ -50,9 +74,13 @@ namespace HsPuzzleBridge
                 if (back == null) break;
                 back.name = "ReplayHandBack" + i;
                 back.transform.SetParent(icon, false);
+                hand.Backs.Add(back.transform);
             }
             hand.Icon = icon;
             if (heroName != null) hand.Count = NewText(heroName, "ReplayHandCount", entry.Hand.Count.ToString(), icon);
+            hand.Laid.Add(new Held(icon));
+            foreach (var back in hand.Backs) hand.Laid.Add(new Held(back));
+            if (hand.Count != null) hand.Laid.Add(new Held(hand.Count.T));
             p.Hand = hand;
             PlaceHandIcon(p, Layout.Current);
         }
@@ -111,18 +139,38 @@ namespace HsPuzzleBridge
             var hand = p.Hand;
             if (hand?.Icon == null) return;
             hand.Icon.localPosition = new Vector3(l.HandX, 0f, l.HandZ);
-            int i = 0;
-            foreach (Transform back in hand.Icon)
+            bool same = true;
+            for (int i = 0; i < hand.Backs.Count; i++)
             {
-                if (!back.name.StartsWith("ReplayHandBack")) continue;
+                var back = hand.Backs[i];
                 if (back.gameObject.layer != p.Root.gameObject.layer) SetLayer(back.gameObject, p.Root.gameObject.layer);
-                SizeTo(p, back, back.GetComponent<Actor>(), l.HandScale);
+                same &= SizeTo(p, back, back.GetComponent<Actor>(), l.HandScale);
                 back.localRotation = Quaternion.Euler(0f, i == 0 ? -l.HandTilt : l.HandTilt * 0.5f, 0f);
                 back.localPosition = new Vector3(i == 0 ? -l.HandScale * 0.12f : l.HandScale * 0.12f, i * 0.05f, 0f);
-                i++;
             }
             PlaceCount(hand.Count, hand.Icon, l.HandScale, l.HandCountScale, l.HandCountColor);
+            foreach (var piece in hand.Laid) same &= piece.Note();
+            hand.Settled = same;
         }
+
+        /// <summary>The icon needs no laying out: it settled, and since then its row wasn't switched off and on nor the layout
+        /// changed (both clear Settled), no piece was moved, and the page's layer (another one while it is parked) is still
+        /// the backs'. The backs load whole, at once, and the row's own states don't know them.</summary>
+        private static bool HandIconHolds(RowParts p)
+        {
+            var hand = p.Hand;
+            if (!hand.Settled) return false;
+            int layer = p.Root.gameObject.layer;
+            foreach (var back in hand.Backs)
+                if (back.gameObject.layer != layer) return false;
+            foreach (var piece in hand.Laid)
+                if (!piece.InPlace) return false;
+            return true;
+        }
+
+        /// <summary>Where a text's middle is from its transform.</summary>
+        private static readonly System.Func<UberText, Vector3> TextCentre =
+            HarmonyLib.AccessTools.MethodDelegate<System.Func<UberText, Vector3>>(HarmonyLib.AccessTools.Method(typeof(UberText), "GetTextCenter"));
 
         /// <summary>A count on the middle of its icon (whose child it is), on a box as wide as the icon.</summary>
         private static void PlaceCount(RowText t, Transform icon, float width, float scale, string color)
@@ -133,21 +181,22 @@ namespace HsPuzzleBridge
             t.Text.Alignment = UberText.AlignmentOptions.Center;
             t.Text.Width = width / Mathf.Max(0.01f, scale);
             t.Text.TextColor = ParseColor(color, t.Default);
-            t.T.localPosition = new Vector3(0f, 0.5f, 0f);
             // A widget's text draws at the centre of its widget rect, not at its transform (see Text).
-            var centre = HarmonyLib.Traverse.Create(t.Text).Method("GetTextCenter").GetValue<Vector3>();
-            var off = icon.InverseTransformVector(t.T.TransformVector(centre));
+            var off = icon.InverseTransformVector(t.T.TransformVector(TextCentre(t.Text)));
             t.T.localPosition = new Vector3(-off.x, 0.5f, -off.z);
         }
 
-        /// <summary>Scale t so its card (the actor's card mesh, not its shadow) is `height` row units tall.</summary>
-        private static void SizeTo(RowParts p, Transform t, Actor actor, float height)
+        /// <summary>Scale t so its card (the actor's card mesh, not its shadow) is `height` row units tall; false when the card
+        /// has no size yet.</summary>
+        private static bool SizeTo(RowParts p, Transform t, Actor actor, float height)
         {
             var measured = actor != null && actor.m_cardMesh != null ? actor.m_cardMesh : t.gameObject;
             t.localScale = Vector3.one;
             var b = RendererBounds(measured);
             float h = b.size == Vector3.zero ? 0f : Mathf.Abs(p.Root.InverseTransformVector(b.size).z);
-            if (h > 0.001f) t.localScale = Vector3.one * (height / h);
+            if (h <= 0.001f) return false;
+            t.localScale = Vector3.one * (height / h);
+            return true;
         }
 
         private static void SetLayer(GameObject go, int layer)
@@ -280,11 +329,13 @@ namespace HsPuzzleBridge
             var hand = p.Hand;
             if (hand?.Icon == null) return;
             var l = Layout.Current;
-            PlaceHandIcon(p, l);
-            bool pointing = _pageShown && !p.Hidden && RowPoint(p, Input.mousePosition, out _mouseRow);
+            if (!HandIconHolds(p)) PlaceHandIcon(p, l);
+            bool clicked = Input.GetMouseButtonDown(0);
+            // Where the mouse is matters to a click and to the cards of a hand that is out.
+            bool pointing = (clicked || hand.Slide > 0f) && _pageShown && !p.Hidden && RowPoint(p, Input.mousePosition, out _mouseRow);
             bool overIcon = pointing && Mathf.Abs(_mouseRow.x - l.HandX) <= l.HandScale * 0.6f
                             && Mathf.Abs(_mouseRow.z - l.HandZ) <= l.HandScale * 0.6f;
-            if (_pageShown && !p.Hidden && overIcon && Input.GetMouseButtonDown(0) && !ReplaysEditor.Visible)
+            if (clicked && overIcon && !ReplaysEditor.Visible)
             {
                 hand.Open = !hand.Open;
                 if (hand.Open)

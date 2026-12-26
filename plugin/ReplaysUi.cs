@@ -885,6 +885,7 @@ namespace HsPuzzleBridge
                     p.PortraitNameHidden = false;
                     p.HeartSaved = null;
                     p.TrinketsOpened = false;
+                    if (p.Hand != null) p.Hand.Settled = false;
                 }
         }
 
@@ -1198,6 +1199,7 @@ namespace HsPuzzleBridge
             }
             HoldPlaces(p, l);
             PlaceBigCards(p);
+            if (p.Hand != null) p.Hand.Settled = false;
             Text(p, p.Name, l.NameX, l.NameZ, l.NameScale, l.NameColor, l, l.NamePlate, l.NamePlateW, l.NamePlateH);
             Text(p, p.PlaceText, l.PlaceX, l.PlaceZ, l.PlaceScale, l.PlaceColor, l, l.PlacePlate, l.PlacePlateW,
                  l.PlacePlateH, PlaceColor(p.Place), l.PlaceTextLift, l.PlacePlateShift, l.PlaceMaxW);
@@ -1323,8 +1325,7 @@ namespace HsPuzzleBridge
                 Fit.Now(t.Text);
                 // A widget's text draws at the centre of its widget rect, not at its transform (the stock name's
                 // rect sits well below it): move it so that centre is the plate's.
-                var centre = Traverse.Create(t.Text).Method("GetTextCenter").GetValue<Vector3>();
-                var off = t.T.parent.InverseTransformVector(t.T.TransformVector(centre));
+                var off = t.T.parent.InverseTransformVector(t.T.TransformVector(TextCentre(t.Text)));
                 t.T.localPosition = new Vector3(x - off.x, y, z + lift - off.z);
             }
             SetPlate(p.Root, p, false, t, style, new Vector3(x + plateShift, y - 0.15f, z), plateW, plateH);
