@@ -214,7 +214,7 @@ namespace HsPuzzleBridge
             if (ReplaysOptions.Shown && _page == null) ReplaysOptions.Hide();
             if (!_pageReady || _page == null || _rowsParent == null) return;
             SyncTabLayers();
-            string title = HasTabs ? MiddleTabName : CurrentTitle;
+            string title = _pageShown ? HasTabs ? MiddleTabName : CurrentTitle : null;
             if (_pageShown && _title != null && _title.Text != title)
             {
                 _title.GameStringLookup = false;
@@ -227,6 +227,7 @@ namespace HsPuzzleBridge
                 ApplyLayout();
                 Plugin.Log.LogInfo("Replays: layout reloaded");
             }
+            if (AtRest()) return;
             ShowSet(Current);
             if (_pageShown) PlaceBugButton(Layout.Current);
             // Ctrl+V on the page imports copied replay files (not while a popup or a window of ours is up,
@@ -242,9 +243,11 @@ namespace HsPuzzleBridge
             UpdateWheel();
             UpdateHandSlides();
             CullRows();
+            bool busy = _pageShown || Time.unscaledTime - _hiddenAt < CloseSlideSeconds;
             foreach (var p in AllParts)
             {
                 if (p.Root == null || !p.Row.gameObject.activeSelf) continue;
+                busy = true;
                 PlaceBigCards(p);
                 SyncHpQuestCards(p);
                 HoldPlaces(p, Layout.Current);
@@ -263,6 +266,19 @@ namespace HsPuzzleBridge
                     built = true;
                 }
             if (!built) BuildNextRow();
+            foreach (var set in Sets) busy |= set.Loading > 0; // a loading row comes on by itself
+            _settled = !busy;
+        }
+
+        private static bool _settled; // the last pass came after the page's close slide, every row was off and none was loading
+
+        /// <summary>The page is closed and nothing on it can change: every row is off, and no list or view changed since.</summary>
+        private static bool AtRest()
+        {
+            if (!_settled || _pageShown || _shownView != ReplayLibrary.Current || _shownVersion != ReplayLibrary.Current.Version) return false;
+            foreach (var set in Sets)
+                if (set.BuiltVersion != set.View.Version) return false;
+            return true;
         }
 
         // ------------------------------------------------------------------ rows
@@ -848,17 +864,27 @@ namespace HsPuzzleBridge
             }
             float pitch = _rowsParent.TransformVector(_down * Layout.Current.Pitch).magnitude;
             float lo = window.min.z - pitch * CullMargin, hi = window.max.z + pitch * CullMargin;
+            bool up = _pageShown || Time.unscaledTime - _hiddenAt < CloseSlideSeconds;
             foreach (var set in Sets)
                 foreach (var p in set.Parts)
                 {
                     if (p.Row == null || p.Hidden) continue;
-                    float z = p.Row.position.z;
-                    bool up = _pageShown || Time.unscaledTime - _hiddenAt < CloseSlideSeconds;
-                    bool wanted = up && set.Shown && z + pitch >= lo && z - pitch <= hi;
+                    bool wanted = false;
+                    if (up && set.Shown)
+                    {
+                        float z = p.Row.position.z;
+                        wanted = z + pitch >= lo && z - pitch <= hi;
+                    }
                     if (p.Row.gameObject.activeSelf == wanted) continue;
                     p.Row.gameObject.SetActive(wanted);
+                    if (!wanted) continue;
+                    // What changed while it was off (the layout, the star, a portrait that loaded late), before it is drawn.
+                    UpdateHeart(p);
+                    UpdateRowButtons(p);
                     // Re-enabled, the row's actors show their own pieces again: the per-row fix-ups run again.
-                    if (wanted) { p.PortraitNameHidden = false; p.HeartSaved = null; p.TrinketsOpened = false; }
+                    p.PortraitNameHidden = false;
+                    p.HeartSaved = null;
+                    p.TrinketsOpened = false;
                 }
         }
 

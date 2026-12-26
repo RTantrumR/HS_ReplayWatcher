@@ -293,7 +293,8 @@ namespace HsPuzzleBridge
         private static ReplayLibrary.View _shownView;
         private static int _shownVersion = -1;
 
-        /// <summary>Per frame: the view's pieces when the view or its rows change, and every row's heart.</summary>
+        /// <summary>Per frame: the view's pieces when the view or its rows change, and the heart and buttons of the rows that
+        /// are on (one switched on gets its own in <see cref="CullRows"/>).</summary>
         private static void UpdateSaved()
         {
             if (_shownView != ReplayLibrary.Current || _shownVersion != ReplayLibrary.Current.Version)
@@ -304,6 +305,7 @@ namespace HsPuzzleBridge
             }
             foreach (var p in AllParts)
             {
+                if (!p.Row.gameObject.activeSelf) continue;
                 UpdateHeart(p);
                 UpdateRowButtons(p);
             }
