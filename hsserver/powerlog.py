@@ -22,11 +22,15 @@ import argparse
 import base64
 import copy
 import datetime as dt
+import functools
 import gzip
 import json
 import os
+import pickle
 import re
 import sys
+import tempfile
+from collections.abc import Iterator
 from dataclasses import dataclass, field
 from pathlib import Path
 
@@ -73,6 +77,11 @@ OPENING_MS = 2000  # the game's first log line lands here; the handshake and set
 RECONNECT_WINDOW_MS = 3 * 3600 * 1000  # a game cut off in one log file goes on in a later one within this (as the recorder)
 SAME_GAME_MS = RECONNECT_WINDOW_MS + 2 * 3600 * 1000  # one seed's starts this close are one game (its parts)
 EPOCH = dt.datetime(1970, 1, 1)  # times are ms since this, local time (the log's clock)
+MAX_LINE = 1 << 16  # characters; real ones: up to 466
+MAX_SIZE = 2_000_000  # what a game may hold (Parser._grow), 800 MB at most; real ones: up to 870,000
+MAX_PACKET = 250_000  # and one packet of it, which is held twice while it is encoded; real ones: up to 26,500
+MAX_GAMES = 1000  # in one log; real ones: up to 15
+MAX_PLAYERS = 64  # leaderboard heroes' player ids; real ones: 8
 CLICK_LEAD_MS = 300  # an inferred click goes this long before the packet that answered it (median measured: 274)
 
 LINE_RE = re.compile(r"^([DWIE]) (\d\d):(\d\d):(\d\d)\.(\d{7}) ([\w.]+)\(\) - (.*)$")
@@ -107,6 +116,7 @@ NEW_ENTRY_RE = re.compile(r"^[A-Z]{2,}(?:_[A-Z]+)*(?= |$)")  # an entry's first 
 ENTRIES = ("TAG_CHANGE", "BLOCK_START", "BLOCK_END", "FULL_ENTITY", "SHOW_ENTITY", "CHANGE_ENTITY", "HIDE_ENTITY",
            "META_DATA", "SUB_SPELL_START", "SUB_SPELL_END", "CREATE_GAME", "RESET_GAME", "VO_SPELL", "SHUFFLE_DECK",
            "CACHED_TAG_FOR_DORMANT_CHANGE")
+HEADER_KEYS = ("BuildNumber", "GameType", "FormatType", "ScenarioID")  # DebugPrintGame's, but for the players' names
 OPTION_TYPES = {"PASS": 1, "END_TURN": 2, "POWER": 3}
 CONTINUATIONS = ("tag=", "Info[", "Source =", "Targets[", "GameEntity EntityID=", "Player EntityID=")
 
@@ -134,6 +144,10 @@ class LogError(Exception):
     """The log says something this reader doesn't understand; the message names the file and line."""
 
 
+class TooManyGames(LogError):
+    """More games than any log has: nothing more is read."""
+
+
 class Enums:
     """The client's enum tables (enums.json): names the log prints -> the numbers the packets carry."""
 
@@ -146,13 +160,17 @@ class Enums:
         # or a newer client's (regenerate enums.json). A tag with no number is dropped; a value becomes 0.
         self.unknown: dict[str, int] = {}
 
+    def missed(self, name: str) -> None:
+        """Count a name no table has (the first thousand: a made-up log could be nothing but new ones)."""
+        if name in self.unknown or len(self.unknown) < 1000:
+            self.unknown[name] = self.unknown.get(name, 0) + 1
+
     def _lookup(self, table: str, name: str) -> int | None:
         if re.fullmatch(r"-?\d+", name):
             return int(name)
         v = self.enums[table].get(name)
         if v is None:
-            key = f"{table}.{name}"
-            self.unknown[key] = self.unknown.get(key, 0) + 1
+            self.missed(f"{table}.{name}")
         return v
 
     def tag(self, name: str) -> int | None:
@@ -163,8 +181,7 @@ class Enums:
             return int(value_name)
         table = self.value_enums.get(tag_name)
         if table is None:
-            key = f"value {tag_name}={value_name}"
-            self.unknown[key] = self.unknown.get(key, 0) + 1
+            self.missed(f"value {tag_name}={value_name}")
             return 0
         return self._lookup(table, value_name) or 0
 
@@ -197,13 +214,17 @@ class Line:
 def read_lines(path: Path):
     """A log's lines in order, timed from midnight of the day it starts (the log has times of day only: a step
     back of more than 12 h is the next day). Lines without the logger prefix (exception text, banners) are dropped,
-    and so is a last line without its line end: the client went while writing it."""
+    and so are a last line without its line end (the client went while writing it) and one longer than the client
+    prints any."""
     last_day_ms = None
     days = 0
     with path.open(encoding="utf-8", errors="replace") as f:
-        for no, raw in enumerate(f, 1):
+        readline = functools.partial(f.readline, MAX_LINE)
+        for no, raw in enumerate(iter(readline, ""), 1):
             if not raw.endswith("\n"):
-                return
+                while (rest := readline()) and not rest.endswith("\n"):
+                    pass
+                continue
             m = LINE_RE.match(raw.rstrip("\r\n"))
             if not m:
                 continue
@@ -272,6 +293,21 @@ class Game:
 
 
 @dataclass
+class Stored:
+    """A game read to its end, out of memory until its turn comes: where it is in the parser's file, and what
+    join_reconnects needs to know of it."""
+    at: int
+    seed: int
+    start_ms: int
+    end_ms: int
+    complete: bool
+    size: int
+    where: str
+    header: dict
+    offset_ms: int = 0  # from its log's clock to the absolute one, known once the log is read; load adds it
+
+
+@dataclass
 class Dropped:
     """A game left out because the log says something in it that this reader doesn't understand."""
     where: str  # its CREATE_GAME, "file:line"
@@ -286,13 +322,20 @@ class Dropped:
 
 class Parser:
     """Feeds lines, collects games. One instance per ordered list of files (a game may span a rotation).
-    What it can't read costs the game it is in: that one is left out (dropped) and reading goes on at the next
-    CREATE_GAME. With strict it raises instead."""
+    Only the game being read is in memory (and it can't grow without end: _grow); one that is over goes to a
+    temporary file. What it can't read costs the game it is in: that one is left out (dropped) and reading goes on at
+    the next CREATE_GAME. With strict it raises instead."""
 
     def __init__(self, enums: Enums, strict: bool = False) -> None:
         self.enums = enums
         self.strict = strict  # anything unknown or unreadable fails the conversion instead of being left out
-        self.games: list[Game] = []  # self.game, when there is one, is the last
+        self.stored: list[Stored] = []
+        self._games_before = 0  # those of the logs before this one
+        self._store_file = None  # made with the first game stored
+        self._size = 0  # what the game being read holds, the packet being read included
+        self._size_packet = 0  # as it was when the packet or the print being read began
+        self._size_before = 0  # as it was when the last CREATE_GAME began
+        self.games: list[Game] = []  # the one just taken back from the file (load)
         self.dropped: list[Dropped] = []
         self.game: Game | None = None
         self.state = GameState()  # the stream as received (controllers for click inference, ResetGame rebuilds)
@@ -332,15 +375,45 @@ class Parser:
         self._flush_all()
         self.game = None
         self._creating = False
+        self._games_before = len(self.stored) + len(self.dropped)
         self.executed = GameState()
         self._ptl_phase = self._ptl_alt = 0
         self._ptl_timewarped = False
         self._open_options = None
         self._file = name
 
-    def end_file(self, offset_ms: int, first_game: int) -> None:
-        """The file is read: put its games (games[first_game:]) on the absolute clock."""
+    def close_file(self) -> None:
+        """The file is read: its last game is over."""
         self._flush_all()
+        self._store_game()
+        self.state = GameState()
+
+    def _store_game(self) -> None:
+        """The game being read is over: out of memory with it."""
+        game, self.game = self.game, None
+        if game is None:
+            return
+        self._check_games()
+        if self._store_file is None:
+            self._store_file = tempfile.TemporaryFile(prefix="hsrw-log-")
+        at = self._store_file.seek(0, os.SEEK_END)
+        pickle.dump(game, self._store_file, pickle.HIGHEST_PROTOCOL)
+        self.stored.append(Stored(at, game.seed, game.start_ms, game.end_ms, game.complete, self._size, game.where,
+                                  game.header))
+
+    def _check_games(self) -> None:
+        if len(self.stored) + len(self.dropped) - self._games_before >= MAX_GAMES:
+            raise TooManyGames(f"{self._where}: more than {MAX_GAMES} games")
+
+    def load(self, stored: Stored) -> Game:
+        """A game back from the file, on the absolute clock."""
+        self._store_file.seek(stored.at)
+        self.games = [pickle.load(self._store_file)]
+        self.end_file(stored.offset_ms, 0)
+        return self.games.pop()
+
+    def end_file(self, offset_ms: int, first_game: int) -> None:
+        """Put games[first_game:] on the absolute clock."""
         for g in self.games[first_game:]:
             g.start_ms += offset_ms
             g.end_ms += offset_ms
@@ -364,20 +437,33 @@ class Parser:
         try:
             read(*args)
         except Exception as e:  # noqa: BLE001 - whatever a line breaks costs its game, not the log
-            if self.strict:
+            if self.strict or isinstance(e, (OSError, TooManyGames)):
                 raise
             self._drop_game(str(e) if isinstance(e, LogError) else f"{self._where}: {type(e).__name__}: {e}")
 
     def _drop_game(self, why: str) -> None:
         """The game being read is left out, and nothing more is read until the next CREATE_GAME. A game that was over,
         or the one before a game being created, stands."""
+        self._check_games()
         if self._creating:
             self.dropped.append(Dropped(self._cg_where, {}, why))
-        elif self.game is not None and not self.game.complete:
+            self._size = self._size_before
+            self._store_game()
+        elif self.game is not None and self.game.complete:
+            self._store_game()
+        elif self.game is not None:
             self.dropped.append(Dropped(self.game.where, self.game.header, why))
-            self.games.pop()
+        self._size = self._size_packet = 0
         self.game = self._entries = self._entry = self._cg_part = self._print = self._open_options = None
         self._creating = False
+
+    def _grow(self, by: int = 1) -> None:
+        """Count what the game being read holds, in units of 400 bytes at most: a line that says something of it is one
+        (one more for every 256 characters in it), and so are an entry, a spell's id, an option, a packet and a note;
+        an entity is two."""
+        self._size += by
+        if self._size > MAX_SIZE or self._size - self._size_packet > MAX_PACKET:
+            raise LogError(f"{self._where}: more than a game can hold")
 
     def _line(self, line: Line) -> None:
         logger, text = line.logger, line.text
@@ -389,6 +475,7 @@ class Parser:
             if not m:
                 raise LogError(f"{line.where}: unreadable {text!r}")
             self._entries, self._count, self._packet_ms, self._entry = [], int(m.group(1)), line.ms, None
+            self._size_packet = self._size
             return
         if self.game is None:
             if logger == "GameState.DebugPrintGame" and self.dropped and "GameType" not in self.dropped[-1].header:
@@ -397,6 +484,8 @@ class Parser:
             if logger.startswith("GameState."):
                 self.partial_lines += 1
             return
+        if logger.startswith("GameState."):
+            self._grow(1 + (len(text) >> 8))
         if logger == "GameState.DebugPrintGame":
             self._header_line(text)
         elif logger in ("GameState.DebugPrintEntityChoices", "GameState.DebugPrintEntitiesChosen", "GameState.DebugPrintOptions"):
@@ -406,11 +495,10 @@ class Parser:
         elif logger == "PowerTaskList.DebugPrintPower":
             self._executed_line(line)
 
-    def finish(self) -> list[Game]:
-        self._flush_all()
+    def finish(self) -> list[Stored]:
         if self.enums.unknown and self.strict:
             raise LogError("names enums.json doesn't know: " + ", ".join(sorted(self.enums.unknown)))
-        return self.games
+        return self.stored
 
     def _flush_all(self) -> None:
         self._try(self._flush_packet, None)
@@ -425,16 +513,19 @@ class Parser:
             creates = stripped.startswith("CREATE_GAME")
             if creates and self._entries is None:
                 self._entries, self._count, self._packet_ms, self._entry = [], None, line.ms, None
+                self._size_packet = self._size
             elif self.game is None and not creates and not self._entries:
                 self._entries = None  # the rest of a game that began before the log, or was dropped
                 self.partial_lines += 1
                 return
+        self._grow(1 + (len(line.text) >> 8))
         if self._entries is None:
             raise LogError(f"{line.where}: power line outside a packet")
         if stripped.startswith(CONTINUATIONS):
             self._continuation(stripped, line)
             return
         entry = self._parse_entry(stripped, line)
+        self._grow()
         self._entries.append(entry)  # a dropped entry (an unknown tag) still counts towards Count
         if not stripped.startswith("CREATE_GAME"):
             self._cg_part = None
@@ -463,12 +554,16 @@ class Parser:
         assert game is not None
         for e in entries:
             if "ResetGame" in e:
-                e["ResetGame"]["CreateGame"] = self.state.current_create_game()
+                cg = e["ResetGame"]["CreateGame"] = self.state.current_create_game()
+                self._grow(sum(len(x["Tags"]) for x in [cg["GameEntity"], *(p["Entity"] for p in cg["Players"])]))
         self._infer_click(entries, ms)
+        self._grow()
         game.packets.append(Packet(ms, "S2C", POWER_HISTORY, {"List": entries}))
         ge = self.state.entities.get(game.game_entity)
         was_phase = ge is not None and ge.tags.get(TAG_BACON_IN_COMBAT_PHASE) == 1
+        known = len(self.state.entities)
         self.state.apply_power_history({"List": entries})
+        self._grow(max(0, 2 * (len(self.state.entities) - known)))
         ge = self.state.entities.get(game.game_entity)
         if not was_phase and ge is not None and ge.tags.get(TAG_BACON_IN_COMBAT_PHASE) == 1:
             game.combat_starts.append(ms)
@@ -485,9 +580,11 @@ class Parser:
         if self.game is not None and not self.game.complete and seed and seed == self.game.seed:
             self.game.reconnects.append(ms)  # the same game again: the client reconnected
         else:
+            size, self._size = self._size - self._size_before, self._size_before
+            self._store_game()
+            self._size = size
             self.game = Game(ms, self._cg_where, file=self._file, seed=seed)
             self._answered = set()
-            self.games.append(self.game)
             self.executed = GameState()
             self._ptl_phase = self._ptl_alt = 0
         self._ptl_timewarped = False
@@ -504,7 +601,7 @@ class Parser:
         if s.startswith("ERROR: unhandled PowType "):
             # An entry the client's own printer has no text for (37.2.2: TAG_LIST_CHANGE): it counts, its contents are lost.
             name = s.split()[-1]
-            E.unknown[name] = E.unknown.get(name, 0) + 1
+            E.missed(name)
             self._entry, self._entry_kind = {}, "dropped"
             return {"_dropped": s}
         if s.startswith("TAG_CHANGE "):
@@ -541,13 +638,13 @@ class Parser:
             if not m:
                 raise LogError(f"{line.where}: unreadable {s!r}")
             eid = int(m.group(1)) if m.group(1) else self._entity(m.group(2), line)
-            self._entry, self._entry_kind = {"Entity": eid, "Name": m.group(3), "Tags": []}, "tags"
+            self._entry, self._entry_kind = {"Entity": eid, "Name": ascii_id(m.group(3)), "Tags": []}, "tags"
             return {"FullEntity": self._entry}
         if s.startswith(("SHOW_ENTITY ", "CHANGE_ENTITY ")):
             m = SHOW_ENTITY_RE.match(s)
             if not m:
                 raise LogError(f"{line.where}: unreadable {s!r}")
-            self._entry, self._entry_kind = {"Entity": self._entity(m.group(2), line), "Name": m.group(3), "Tags": []}, "tags"
+            self._entry, self._entry_kind = {"Entity": self._entity(m.group(2), line), "Name": ascii_id(m.group(3)), "Tags": []}, "tags"
             return {("ShowEntity" if m.group(1) == "SHOW" else "ChangeEntity"): self._entry}
         if s.startswith("HIDE_ENTITY "):
             m = HIDE_ENTITY_RE.match(s)
@@ -574,14 +671,16 @@ class Parser:
             m = SUB_SPELL_RE.match(s)
             if not m:
                 raise LogError(f"{line.where}: unreadable {s!r}")
-            ss = {"SpellPrefabGuid": m.group(1), "SourceEntityId": int(m.group(2)), "TargetEntityIds": []}
+            ss = {"SpellPrefabGuid": ascii_id(m.group(1)), "SourceEntityId": int(m.group(2)), "TargetEntityIds": []}
             self._entry, self._entry_kind = ss, "targets"
+            self._grow()
             return {"SubSpellStart": ss}
         if s.startswith("SUB_SPELL_END"):
             self._entry = None
             return {"SubSpellEnd": {}}
         if s.startswith("CREATE_GAME"):
             self._entry, self._cg_part, self._cg_where, self._creating = None, None, line.where, True
+            self._size_before = self._size
             self._entry = {"GameEntity": {"Id": 0, "Tags": []}, "Players": []}
             self._entry_kind = "create"
             return {"CreateGame": self._entry}
@@ -592,8 +691,9 @@ class Parser:
             m = VO_SPELL_RE.match(s)
             if not m:
                 raise LogError(f"{line.where}: unreadable {s!r}")
+            self._grow()
             self._entry = None  # the printer swaps the two guids' labels (GameState.DebugPrintPower)
-            return {"VoSpell": {"SpellPrefabGuid": m.group(1), "BrassRingPrefabGuid": m.group(2),
+            return {"VoSpell": {"SpellPrefabGuid": ascii_id(m.group(1)), "BrassRingPrefabGuid": ascii_id(m.group(2)),
                                 "Blocking": m.group(3) == "True", "AdditionalDelayMs": int(m.group(4))}}
         if s.startswith("SHUFFLE_DECK "):
             m = SHUFFLE_RE.match(s)
@@ -613,8 +713,7 @@ class Parser:
         m = NEW_ENTRY_RE.match(s)
         if m and m.group() not in ENTRIES and not self.strict:
             # A kind of entry a newer client added: left out like one it couldn't print.
-            key = f"entry {m.group()}"
-            E.unknown[key] = E.unknown.get(key, 0) + 1
+            E.missed(f"entry {m.group()}")
             self._entry, self._entry_kind = {}, "dropped"
             return {"_dropped": s}
         raise LogError(f"{line.where}: unknown power line {s!r}")
@@ -698,6 +797,8 @@ class Parser:
         m = HEADER_PLAYER_RE.match(text)
         if m:
             game.names[int(m.group(1))] = m.group(2)
+            if len(game.names) > MAX_PLAYERS:
+                raise LogError(f"{self._where}: too many players")
             return
         read_header(text, game.header)
 
@@ -707,11 +808,10 @@ class Parser:
         if logger == "GameState.DebugPrintEntityChoices":
             m = CHOICES_RE.match(text)
             if m:
-                self._flush_print()
-                self._print = ("choices", {"Id": int(m.group(1)), "ChoiceType": E.choice_type(m.group(4)),
-                                           "CountMin": int(m.group(5)), "CountMax": int(m.group(6)), "Entities": [],
-                                           "Source": 0, "PlayerId": self._player_id(m.group(2), line),
-                                           "HideChosen": False}, line.ms)
+                self._begin_print("choices", {"Id": int(m.group(1)), "ChoiceType": E.choice_type(m.group(4)),
+                                              "CountMin": int(m.group(5)), "CountMax": int(m.group(6)), "Entities": [],
+                                              "Source": 0, "PlayerId": self._player_id(m.group(2), line),
+                                              "HideChosen": False}, line.ms)
                 return
             s = text.strip()
             if s.startswith("Source=") and self._print and self._print[0] == "choices":
@@ -724,9 +824,8 @@ class Parser:
         elif logger == "GameState.DebugPrintEntitiesChosen":
             m = CHOSEN_RE.match(text)
             if m:
-                self._flush_print()
-                self._print = ("chosen", {"ChooseEntities": {"Id": int(m.group(1)), "Entities": []},
-                                          "PlayerId": self._player_id(m.group(2), line), "ChoiceType": 0}, line.ms)
+                self._begin_print("chosen", {"ChooseEntities": {"Id": int(m.group(1)), "Entities": []},
+                                             "PlayerId": self._player_id(m.group(2), line), "ChoiceType": 0}, line.ms)
                 return
             m = ENTITIES_RE.match(text.strip())
             if m and self._print and self._print[0] == "chosen":
@@ -735,14 +834,14 @@ class Parser:
         elif logger == "GameState.DebugPrintOptions":
             m = re.match(r"^id=(\d+)\s*$", text)
             if m:
-                self._flush_print()
-                self._print = ("options", {"Id": int(m.group(1)), "Options": []}, line.ms)
+                self._begin_print("options", {"Id": int(m.group(1)), "Options": []}, line.ms)
                 return
             s = text.strip()
             m = OPTION_RE.match(s)
             if m and self._print and self._print[0] == "options":
                 if m.group(2) not in OPTION_TYPES:
                     raise LogError(f"{line.where}: unknown option type {m.group(2)!r}")
+                self._grow()
                 opt: dict = {"Type_": OPTION_TYPES[m.group(2)]}
                 if m.group(2) == "POWER":
                     opt["MainOption"] = self._sub_option(m.group(3), m.group(4), m.group(5), line)
@@ -779,6 +878,10 @@ class Parser:
                 return pid
         raise LogError(f"{line.where}: {name!r} is not a player")
 
+    def _begin_print(self, kind: str, body: dict, ms: int) -> None:
+        self._flush_print()
+        self._print, self._size_packet = (kind, body, ms), self._size
+
     def _flush_print(self) -> None:
         if self._print is None:
             return
@@ -787,6 +890,7 @@ class Parser:
         game = self.game
         if game is None:
             return
+        self._grow(2 if kind == "chosen" else 1)
         if kind == "sent":
             # A pick printed again (the hero screen can send it twice) replaces the earlier one.
             game.packets = [p for p in game.packets if not (p.type == CHOOSE_ENTITIES and not p.inferred
@@ -864,6 +968,7 @@ class Parser:
             if not m:
                 raise LogError(f"{line.where}: unreadable {text!r}")
             self._flush_print()  # the options it answers may still be held, waiting for their print to end
+            self._grow()
             game.packets.append(Packet(line.ms, "C2S", CHOOSE_OPTION, {
                 "Id": self._last_options_id, "Index": int(m.group(1)), "Target": int(m.group(3)),
                 "SubOption": int(m.group(2)), "Position": int(m.group(4))}))
@@ -871,8 +976,7 @@ class Parser:
             return
         m = SEND_CHOICES_RE.match(text)
         if m:
-            self._flush_print()
-            self._print = ("sent", {"Id": int(m.group(1)), "Entities": []}, line.ms)
+            self._begin_print("sent", {"Id": int(m.group(1)), "Entities": []}, line.ms)
             return
         m = CHOSEN_ENTITY_RE.match(text)
         if m and self._print and self._print[0] == "sent":
@@ -885,6 +989,7 @@ class Parser:
     def _note(self, ms: int, text: str) -> None:
         """A recorder note. The log's times are per frame, and several blocks can start in one frame; the server
         wants a combat's note times rising, so a note never shares the previous one's time (1 ms later)."""
+        self._grow()
         notes = self.game.notes
         if notes and ms <= notes[-1][0]:
             ms = notes[-1][0] + 1
@@ -940,10 +1045,18 @@ class Parser:
         return self._ptl_phase == 1 and not self._ptl_alt and not self._ptl_timewarped
 
 
+def ascii_id(text: str) -> str:
+    """A card's or a spell's id as printed (_grow counts characters: these are the ones kept, a byte each)."""
+    if not text.isascii():
+        raise LogError(f"an id with other than plain characters: {text!r}")
+    return text
+
+
 def read_header(text: str, header: dict) -> None:
     """A DebugPrintGame line (GameType=GT_BATTLEGROUNDS) into the header."""
     key, _, value = text.partition("=")
-    header[key] = int(value) if value.isdigit() else value
+    if key in HEADER_KEYS:
+        header[key] = int(value) if value.isdigit() else value[:64]
 
 
 def option_index(options: list[dict], source: int, target: int) -> int | None:
@@ -993,6 +1106,8 @@ def fill_player_infos(game: Game) -> None:
                         local_account = pl["GameAccountId"]
     if game.local_player:
         ids.add(game.local_player)
+    if len(ids) > MAX_PLAYERS:
+        raise LogError(f"{game.where}: {len(ids)} players in one game")
     infos = [{"Id": i, "GameAccountId": dict(local_account if i == game.local_player else {"Hi": 0, "Lo": 0}),
               "BnetAccountId": {"Hi": 0, "Lo": 0}} for i in sorted(ids, reverse=True)]
     for p in game.packets:
@@ -1001,7 +1116,7 @@ def fill_player_infos(game: Game) -> None:
         for e in p.body["List"]:
             cg = e.get("CreateGame") or (e.get("ResetGame") or {}).get("CreateGame")
             if cg is not None:
-                cg["PlayerInfos"] = [dict(i) for i in infos]
+                cg["PlayerInfos"] = infos
 
 
 def fill_hide_chosen(game: Game) -> None:
@@ -1065,28 +1180,72 @@ def fill_turn_timers(game: Game) -> None:
     game.packets = sorted(game.packets + timers, key=lambda p: p.ms)
 
 
-def join_reconnects(games: list[Game]) -> list[Game]:
-    """Games in time order, a game cut off in one file and taken up again in a later one (the client reconnected
-    after a restart: the same seed's CREATE_GAME) joined into one, as one file's reconnects are."""
-    out: list[Game] = []
-    for g in sorted(games, key=lambda g: g.start_ms):
-        prev = next((a for a in reversed(out) if g.seed and a.seed == g.seed), None)
-        if prev is not None and not prev.complete and 0 <= g.start_ms - prev.end_ms <= RECONNECT_WINDOW_MS:
-            prev.packets += g.packets
-            prev.notes += g.notes
-            prev.reconnects += [g.start_ms] + g.reconnects
-            prev.complete, prev.end_ms = g.complete, max(prev.end_ms, g.end_ms)
-            prev.clicks_inferred += g.clicks_inferred
-            prev.combat_starts += g.combat_starts
-            prev.turn_decisions += g.turn_decisions
-            for k, n in g.counts.items():
-                prev.counts[k] = prev.counts.get(k, 0) + n
-            continue
-        out.append(g)
+def join_reconnects(stored: list[Stored]) -> list[list[Stored]]:
+    """Games in time order, each as its parts: a game cut off in one file and taken up again in a later one (the
+    client reconnected after a restart: the same seed's CREATE_GAME) is one game, as one file's reconnects are."""
+    out: list[list[Stored]] = []
+    for g in sorted(stored, key=lambda g: g.start_ms):
+        prev = next((a for a in reversed(out) if g.seed and a[0].seed == g.seed), None)
+        if (prev is not None and not prev[-1].complete
+                and 0 <= g.start_ms - max(part.end_ms for part in prev) <= RECONNECT_WINDOW_MS):
+            prev.append(g)
+        else:
+            out.append([g])
     return out
 
 
-def recording_lines(game: Game, log_name: str, build: int) -> list[dict]:
+def add_part(game: Game, g: Game) -> None:
+    """The next part of a game (join_reconnects) added to it."""
+    game.packets += g.packets
+    game.notes += g.notes
+    game.reconnects += [g.start_ms] + g.reconnects
+    game.complete, game.end_ms = g.complete, max(game.end_ms, g.end_ms)
+    game.clicks_inferred += g.clicks_inferred
+    game.combat_starts += g.combat_starts
+    game.turn_decisions += g.turn_decisions
+    for k, n in g.counts.items():
+        game.counts[k] = game.counts.get(k, 0) + n
+
+
+class Games:
+    """The games of some logs in time order, each taken into memory when its turn comes. A loop's variable keeps the
+    last one there while the next is read; map() doesn't."""
+
+    def __init__(self, parser: Parser) -> None:
+        self._parser = parser
+        self._parts = []
+        for parts in join_reconnects(parser.finish()):
+            if sum(p.size for p in parts) > MAX_SIZE:
+                parser.dropped.append(Dropped(parts[0].where, parts[0].header, "its parts are more than a game can hold"))
+            else:
+                self._parts.append(parts)
+
+    def __len__(self) -> int:
+        return len(self._parts)
+
+    def __iter__(self) -> Iterator[Game]:
+        for parts in self._parts:
+            try:
+                game = [self._read(parts)]
+            except Exception as e:  # noqa: BLE001 - as in Parser._try
+                if self._parser.strict or isinstance(e, OSError):
+                    raise
+                self._parser.dropped.append(Dropped(parts[0].where, parts[0].header, f"{type(e).__name__}: {e}"))
+                continue
+            yield game.pop()
+
+    def _read(self, parts: list[Stored]) -> Game:
+        game = self._parser.load(parts[0])
+        for part in parts[1:]:
+            add_part(game, self._parser.load(part))
+        fill_player_infos(game)
+        fill_turn_timers(game)
+        fill_hide_chosen(game)
+        drop_inferred_clicks(game)
+        return game
+
+
+def recording_lines(game: Game, log_name: str, build: int) -> Iterator[dict]:
     """The recording's lines (recording.py's format) in order, ms from the handshake."""
     base = game.start_ms - OPENING_MS
     connect = {"kind": "connect", "address": "powerlog", "port": 0, "gameHandle": game.seed, "clientHandle": 0,
@@ -1099,20 +1258,23 @@ def recording_lines(game: Game, log_name: str, build: int) -> list[dict]:
                  "Version": str(game.header.get("BuildNumber", build))}
     packets = [Packet(base + 500, "C2S", HANDSHAKE, handshake), Packet(base + 1000, "S2C", GAME_SETUP, GAME_SETUP_BODY),
                Packet(base + 1500, "S2C", GAME_GUARDIAN_VARS, GUARDIAN_VARS_BODY)] + game.packets
-    items: list[tuple[int, int, dict]] = []  # (ms, order, line)
-    for i, p in enumerate(packets):
-        body = encode(PACKET_MSG[p.type], p.body)
-        items.append((p.ms - base, i, {"kind": "packet", "dir": p.dir, "type": p.type, "len": len(body),
-                                       "body": base64.b64encode(body).decode("ascii")}))
+    items: list[tuple[int, int, Packet | str | None]] = [(p.ms - base, i, p) for i, p in enumerate(packets)]
     for ms, text in game.notes:
-        items.append((ms - base, len(packets) + len(items), {"kind": "note", "text": text}))
+        items.append((ms - base, len(packets) + len(items), text))
     for ms in game.reconnects:
-        items.append((ms - base, -1, dict(connect, kind="reconnect", reconnecting=True, nextReconnect=True)))
+        items.append((ms - base, -1, None))
     items.sort(key=lambda it: (it[0], it[1]))
-    out = [dict(seq=0, ms=0, **connect)]
-    for seq, (ms, _, line) in enumerate(items, 1):
-        out.append(dict(seq=seq, ms=int(ms), **line))
-    return out
+    yield dict(seq=0, ms=0, **connect)
+    for seq, (ms, _, item) in enumerate(items, 1):
+        if item is None:
+            line = dict(connect, kind="reconnect", reconnecting=True, nextReconnect=True)
+        elif isinstance(item, str):
+            line = {"kind": "note", "text": item}
+        else:
+            body = encode(PACKET_MSG[item.type], item.body)
+            line = {"kind": "packet", "dir": item.dir, "type": item.type, "len": len(body),
+                    "body": base64.b64encode(body).decode("ascii")}
+        yield dict(seq=seq, ms=int(ms), **line)
 
 
 def same_game_files(out_dir: Path, game: Game) -> list[Path]:
@@ -1149,10 +1311,13 @@ def write_game(game: Game, out_dir: Path, build: int, force: bool = False) -> Pa
             print(f"  replaced {f.name}")
     out_dir.mkdir(parents=True, exist_ok=True)
     tmp = path.with_suffix(".gz.tmp")
-    with gzip.open(tmp, "wt", encoding="utf-8", compresslevel=6) as f:
-        for line in recording_lines(game, game.file, build):
-            f.write(json.dumps(line, separators=(",", ":"), ensure_ascii=False) + "\n")
-    os.replace(tmp, path)
+    try:
+        with gzip.open(tmp, "wt", encoding="utf-8", compresslevel=6) as f:
+            for line in recording_lines(game, game.file, build):
+                f.write(json.dumps(line, separators=(",", ":"), ensure_ascii=False) + "\n")
+        os.replace(tmp, path)
+    finally:
+        tmp.unlink(missing_ok=True)
     return path
 
 
@@ -1168,34 +1333,32 @@ def collect(paths: list[Path]) -> list[Path]:
     return files
 
 
-def parse(paths: list[Path], enums: Enums | None = None, strict: bool = False,
-          date: dt.date | None = None) -> tuple[list[Game], Parser]:
+def read(paths: list[Path], enums: Enums | None = None, strict: bool = False,
+         date: dt.date | None = None) -> tuple[Games, Parser]:
     """Every game in the logs, in time order (date: the first line's date in every file; default: first_day); those
     that couldn't be read are in the parser's dropped."""
     parser = Parser(enums or Enums(), strict)
     for path in paths:
-        first_game = len(parser.games)
+        first_game = len(parser.stored)
         parser.start_file(path.name)
         last_ms = 0
         for line in read_lines(path):
             parser.feed(line)
             last_ms = line.ms
-        day0 = first_day(path, last_ms, date)
-        parser.end_file((day0 - EPOCH.date()).days * 86400000, first_game)
-    games = []
-    for g in join_reconnects(parser.finish()):
-        try:
-            fill_player_infos(g)
-            fill_turn_timers(g)
-            fill_hide_chosen(g)
-            drop_inferred_clicks(g)
-        except Exception as e:  # noqa: BLE001 - as in Parser._try
-            if strict:
-                raise
-            parser.dropped.append(Dropped(g.where, g.header, f"{type(e).__name__}: {e}"))
-            continue
-        games.append(g)
-    return games, parser
+        parser.close_file()
+        offset_ms = (first_day(path, last_ms, date) - EPOCH.date()).days * 86400000
+        for g in parser.stored[first_game:]:
+            g.offset_ms = offset_ms
+            g.start_ms += offset_ms
+            g.end_ms += offset_ms
+    return Games(parser), parser
+
+
+def parse(paths: list[Path], enums: Enums | None = None, strict: bool = False,
+          date: dt.date | None = None) -> tuple[list[Game], Parser]:
+    """read(), with all the games in memory at once."""
+    games, parser = read(paths, enums, strict, date)
+    return list(games), parser
 
 
 def summary(game: Game) -> str:
@@ -1205,6 +1368,12 @@ def summary(game: Game) -> str:
             f"{len(game.packets)} packets, {game.counts.get('blocks', 0)} blocks, {clicks}, "
             f"{len(game.notes)} notes, {minutes:.1f} min, {'complete' if game.complete else 'cut off'}"
             + (f", {len(game.reconnects)} reconnect(s)" if game.reconnects else ""))
+
+
+def print_dropped(dropped: list[Dropped]) -> None:
+    for d in dropped:
+        why = d.why.encode("ascii", "backslashreplace").decode()  # it can hold a player's name, any script
+        print(f"- {d.header.get('GameType', 'game')} at {d.where} left out: {why}")
 
 
 def main(argv: list[str] | None = None) -> int:
@@ -1225,7 +1394,7 @@ def main(argv: list[str] | None = None) -> int:
     enums = Enums()
     print(f"reading {', '.join(f.name for f in files)} (enums from build {enums.build})")
     try:
-        games, parser = parse(files, enums, args.strict, args.date)
+        games, parser = read(files, enums, args.strict, args.date)
     except LogError as e:
         print(f"error: {e}")
         return 1
@@ -1235,26 +1404,28 @@ def main(argv: list[str] | None = None) -> int:
     if parser.partial_lines:
         print(f"  skipped {parser.partial_lines} lines of no game read here (before a file's first CREATE_GAME: a game an "
               f"earlier log file began; or the rest of a game left out)")
-    for d in parser.dropped:
-        why = d.why.encode("ascii", "backslashreplace").decode()  # it can hold a player's name, any script
-        print(f"- {d.header.get('GameType', 'game')} at {d.where} left out: {why}")
+    print_dropped(parser.dropped)
     if not games and (parser.dropped or parser.partial_lines):
         print("error: no game could be read")
         return 1
-    written = 0
-    for g in games:
+    left_out = len(parser.dropped)
+
+    def convert(g: Game) -> bool:
         start = EPOCH + dt.timedelta(milliseconds=g.start_ms)
         print(f"- {start:%Y-%m-%d %H:%M} ({g.file}) {summary(g)}")
         if not g.is_battlegrounds and not args.all:
             print("  skipped: not Battlegrounds")
-            continue
+            return False
         if not g.local_player:
             print("  skipped: can't tell whose game it is (no single player with an account id)")
-            continue
+            return False
         path = write_game(g, args.out, enums.build, args.force)
         if path:
             print(f"  -> {path}")
-            written += 1
+        return path is not None
+
+    written = sum(map(convert, games))
+    print_dropped(parser.dropped[left_out:])
     if written and not args.no_scan:
         from .catalog import scan
         for g in scan(args.out):

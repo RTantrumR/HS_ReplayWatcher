@@ -2,18 +2,20 @@
 
     python tools/check_log_damage.py <Power.log>
 
-The log needs two or more Battlegrounds games, a longer one after the first. Copies of it are damaged the ways real logs are (a game of another mode
-whose opponent's name the log gives away late, a start in the middle of a game or right at one, a line lost) or a newer
-client would (an entry, a meta entry or an option of a kind not known here), and imported as a player would: every other game must
-come out with the same content as from the whole log, and a game lost must be answered as one that can't be read. A log
-with nothing readable in it must say so, and not that it has no Battlegrounds game. --strict must still fail on each.
-Exit code 1 on any wrong result.
+The log needs two or more Battlegrounds games, a longer one after the first. Copies of it are damaged the ways real
+logs are (a game of another mode whose opponent's name the log gives away late, a start in the middle of a game or right
+at one, a line lost), as a newer client would (an entry, a meta entry or an option of a kind not known here) or as a
+hostile sender would (a game made up to fill the memory), and imported as a player would: every other game must come out
+with the same content as from the whole log, and a game lost must be answered as one that can't be read. A log with
+nothing readable in it must say so, and not that it has no Battlegrounds game. --strict must still fail on each. A game
+that goes on in a second log must come out as one. Exit code 1 on any wrong result.
 """
 from __future__ import annotations
 
 import argparse
 import base64
 import contextlib
+import datetime as dt
 import gzip
 import io
 import json
@@ -65,6 +67,29 @@ def one_left_out(whole: list[dict], got: list[dict]) -> bool:
     """got is whole without one entry."""
     at = next((i for i, (a, b) in enumerate(zip(whole, got)) if a != b), len(got))
     return len(got) == len(whole) - 1 and whole[at + 1:] == got[at:]
+
+
+def joined(lines: list[bytes], span: tuple[int, int], cut: int, folder: Path) -> list[str]:
+    """What is wrong with a game that goes on in a second log, where the client starts with the whole game again (it
+    was restarted and reconnected): both logs' packets must come out as one game's."""
+    first = span[0] - 1  # its Count= line
+    header = next(i for i in range(span[0], span[1]) if b"PlayerName=" in lines[i] and b"PlayerName=" not in lines[i + 1])
+    at = lines[cut][:lines[cut].index(b" ", 2)]
+    again = [at + x[x.index(b" ", 2):] for x in lines[first:header + 1] if b" GameState." in x]
+    folder.mkdir()
+    logs = [folder / "Power_old.log", folder / "Power.log"]
+    for log, content in zip(logs, (lines[first:cut], again + lines[cut:span[1] - 1])):
+        log.write_bytes(b"".join(content))
+    day = dt.date(2026, 1, 1)
+    parts = [powerlog.parse([log], date=day)[0][0] for log in logs]
+    games = powerlog.parse(logs[::-1], date=day)[0]
+    if len(games) != 1 or len(games[0].reconnects) != 1:
+        return [f"{len(games)} games, reconnects {[len(g.reconnects) for g in games]}"]
+    power = [[p.body["List"] for p in g.packets if p.type == powerlog.POWER_HISTORY] for g in (*parts, games[0])]
+    for packets in power:
+        for e in (e for packet in packets for e in packet if "CreateGame" in e):
+            del e["CreateGame"]["PlayerInfos"]  # of the heroes seen in the whole game
+    return [] if power[0] + power[1] == power[2] else ["its packets aren't the two logs'"]
 
 
 class Work:
@@ -133,6 +158,9 @@ def main() -> int:
         if None in (middle, change, meta, option):
             print("the log needs a longer game: with a fight in its second half")
             return 2
+        first = next(i for i in range(change, 0, -1) if COUNT in lines[i])  # the line change's packet begins with
+        ends = lines[change][:lines[change].index(b" - ")] + b" - BLOCK_END\n"
+        dense = [lines[first][:lines[first].index(b"=") + 1] + b"300000\n"] + [ends] * 300_000
         start = spans[seeds[0]][0] - 1  # its Count= line
         later = [x for x in ids if spans[seeds[ids.index(x)]][0] > middle]
 
@@ -146,6 +174,7 @@ def main() -> int:
              rest, [ids[hit]], others),
             ("a meta entry of an unknown type", changed(meta, re.sub(rb"Meta=\w+", b"Meta=NEW_ONE", lines[meta])),
              rest, [ids[hit]], others),
+            ("a game with more in it than any has", lines[:first] + dense + lines[first:], rest, [], others + [LOST]),
             ("a line lost", changed(change, None), rest, [], others + [LOST]),
             ("an option of an unknown type", changed(option, lines[option].replace(b"type=POWER", b"type=NEW_ONE")),
              rest, [], others + [LOST]),
@@ -173,6 +202,9 @@ def main() -> int:
             print(f"{'FAIL' if problems else 'ok  '} {what}: {len(got)} of {len(ids)} games"
                   + "".join(f"\n       {p}" for p in problems[:4]), flush=True)
             shutil.rmtree(path.parent)
+        problems = joined(lines, spans[seeds[hit]], first, Path(tmp) / "joined")
+        failed += bool(problems)
+        print(f"{'FAIL' if problems else 'ok  '} a game that goes on in a second log" + "".join(f"\n       {p}" for p in problems))
     print("all as expected" if not failed else f"{failed} wrong")
     return 1 if failed else 0
 
