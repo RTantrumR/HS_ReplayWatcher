@@ -13,7 +13,7 @@ namespace HsPuzzleBridge
     {
         internal static Plugin Instance;
         internal static ManualLogSource Log;
-        internal static ConfigEntry<bool> RecorderEnabled, RecordLocalSessions;
+        internal static ConfigEntry<bool> RecorderEnabled, RecordLocalSessions, RecordOtherModes;
         internal static ConfigEntry<string> RecordingsDir;
         internal static ConfigEntry<string> LocalServerHost;
         internal static ConfigEntry<int> LocalServerPort;
@@ -31,12 +31,15 @@ namespace HsPuzzleBridge
             Log = Logger;
             TakeOverOldConfig();
             RecorderEnabled = Config.Bind("Recorder", "Enabled", true,
-                "Write every game-server packet (both directions) to a JSONL file per game connection.");
+                "Write every game-server packet (both directions) of the Battlegrounds games to a JSONL file per game.");
             RecordingsDir = Config.Bind("Recorder", "Directory", "",
                 "Folder that receives the recordings. Empty: the Recent folder in Library.SavedDir once that is chosen, " +
                 "until then %LOCALAPPDATA%\\HS Replay Watcher\\Recordings.");
             RecordLocalSessions = Config.Bind("Recorder", "RecordLocalSessions", false,
                 "Also record connections to the local replay server (watching a replay); a dev aid.");
+            RecordOtherModes = Config.Bind("Recorder", "RecordOtherModes", false,
+                "Also record the games of the other modes, into a folder of their own (Other, beside Recent, or in " +
+                "%LOCALAPPDATA%\\HS Replay Watcher until a folder is chosen); a dev aid: the Replays page never lists them.");
             LocalServerHost = Config.Bind("LocalServer", "Host", "127.0.0.1", "Local game server address.");
             LocalServerPort = Config.Bind("LocalServer", "Port", 3724, "Local game server port.");
             LocalGameHandle = Config.Bind("LocalServer", "GameHandle", 1, "Game handle sent in the handshake (must be non-zero).");
@@ -124,6 +127,11 @@ namespace HsPuzzleBridge
 
         /// <summary>The recordings folder until one is chosen (and while the chosen one is missing, e.g. a drive unplugged).</summary>
         internal static string DefaultRecordings => Path.Combine(DataDir, "Recordings");
+
+        /// <summary>The other modes' games (Recorder.RecordOtherModes): beside the player's folders, so no scan or move takes them.</summary>
+        internal static string OtherModes => ReplayLibrary.HasSavedDir ? Path.Combine(ReplayLibrary.SavedRoot, "Other") : DefaultOtherModes;
+
+        internal static string DefaultOtherModes => Path.Combine(DataDir, "Other");
 
         /// <summary>The converter's default output (python -m hsserver.powerlog): the imported games until a saved folder
         /// is chosen, whose Imported folder then takes them (<see cref="ReplayLibrary.SplitSavedDir"/>).</summary>

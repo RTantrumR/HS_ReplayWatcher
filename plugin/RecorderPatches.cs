@@ -66,9 +66,18 @@ namespace HsPuzzleBridge
                 // The local replay server's games (LocalServer's join) are replays being watched.
                 bool local = info.AuroraPassword == "local" || info.Address == Plugin.LocalServerHost.Value;
                 // Every spectator join (GameMgr.SpectateGame, Network.SpectateSecondPlayer) sets SpectatorMode.
-                PacketRecorder.StartSession(game, meta, info.GameHandle, local, info.SpectatorMode);
+                PacketRecorder.StartSession(game, meta, info.GameHandle, local, info.SpectatorMode,
+                                            OtherMode(mgr?.GetNextGameType().ToString()));
             }
             catch (Exception e) { Plugin.Log.LogError("RecordConnect: " + e); }
         }
+
+        /// <summary>The game type if it is a mode other than Battlegrounds (the scan's test, hsserver.catalog.is_battlegrounds),
+        /// else null. The client sets it before every connection it makes (GameMgr: queue, party, friendly lobby, both kinds of
+        /// reconnect, a game handed over at login), the last two from what the server says. A missing type, an unknown one
+        /// or a number this client has no name for counts as Battlegrounds: no game of the player's is lost over it.</summary>
+        private static string OtherMode(string gameType) =>
+            gameType == null || !gameType.StartsWith("GT_") || gameType == "GT_UNKNOWN" || gameType.StartsWith("GT_BATTLEGROUNDS")
+                ? null : gameType;
     }
 }

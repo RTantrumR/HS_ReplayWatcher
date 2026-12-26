@@ -1,6 +1,7 @@
 using System;
 using System.Diagnostics;
 using System.IO;
+using System.Linq;
 using System.Text;
 
 namespace HsPuzzleBridge
@@ -16,7 +17,8 @@ namespace HsPuzzleBridge
     /// the default one takes it. The Replays page lists it from there, and moves it over (ReplayLibrary.SplitSavedDir)
     /// once it can.
     /// Connections to the local replay server (watching a replay) aren't recorded unless RecordLocalSessions;
-    /// spectating another player's game never is.
+    /// spectating another player's game never is. Neither are the other modes' games unless RecordOtherModes, which puts them
+    /// into folders of their own: nothing that lists, trims or moves the player's games looks there.
     /// </summary>
     internal static class PacketRecorder
     {
@@ -34,8 +36,9 @@ namespace HsPuzzleBridge
         private static bool _torn; // the last write failed
 
         /// <summary>A connection to the game that game names (its address, port and handle, as RecordConnect writes them
-        /// into the file's first line); metaJson is the rest of that line.</summary>
-        public static void StartSession(string game, string metaJson, uint gameHandle, bool local, bool spectating)
+        /// into the file's first line); metaJson is the rest of that line. otherMode names a game type that isn't
+        /// Battlegrounds (null: Battlegrounds, or not known).</summary>
+        public static void StartSession(string game, string metaJson, uint gameHandle, bool local, bool spectating, string otherMode)
         {
             metaJson = game + metaJson;
             if (!Plugin.RecorderEnabled.Value) return;
@@ -49,7 +52,8 @@ namespace HsPuzzleBridge
                 _skipping = local ? !Plugin.RecordLocalSessions.Value : spectating;
                 if (_skipping)
                 {
-                    if (!local) Plugin.Log.LogInfo($"Spectating game {gameHandle}: not recorded");
+                    Plugin.Log.LogInfo(local ? $"Game {gameHandle} is on this PC (a replay): not recorded"
+                                             : $"Spectating game {gameHandle}: not recorded");
                     return;
                 }
                 string resumed = local ? null : FindRecording(game, gameHandle);
@@ -59,24 +63,33 @@ namespace HsPuzzleBridge
                     Plugin.Log.LogInfo($"Game {gameHandle} again: recording continues in {resumed}");
                     return;
                 }
-                if (Create($"_game{gameHandle}.jsonl", "{\"kind\":\"connect\"," + metaJson + "}")) return;
+                if (otherMode != null && !local && !Plugin.RecordOtherModes.Value)
+                {
+                    _skipping = true;
+                    Plugin.Log.LogInfo($"Game {gameHandle} isn't Battlegrounds ({otherMode}): not recorded");
+                    return;
+                }
+                if (Create($"_game{gameHandle}.jsonl", "{\"kind\":\"connect\"," + metaJson + "}",
+                           otherMode != null && !local ? OtherFolders() : Folders())) return;
                 _skipping = true;
                 Plugin.Log.LogError($"Game {gameHandle} isn't recorded: no folder can be written to");
             }
         }
 
         /// <summary>The folders a game may be recorded into: the chosen one, then the default one.</summary>
-        internal static string[] Folders()
-        {
-            string chosen = Plugin.Recordings, fallback = Plugin.DefaultRecordings;
-            return string.Equals(chosen, fallback, StringComparison.OrdinalIgnoreCase) ? new[] { chosen } : new[] { chosen, fallback };
-        }
+        internal static string[] Folders() => Distinct(Plugin.Recordings, Plugin.DefaultRecordings);
+
+        /// <summary>The same for the other modes' games.</summary>
+        private static string[] OtherFolders() => Distinct(Plugin.OtherModes, Plugin.DefaultOtherModes);
+
+        private static string[] Distinct(string chosen, string fallback) =>
+            string.Equals(chosen, fallback, StringComparison.OrdinalIgnoreCase) ? new[] { chosen } : new[] { chosen, fallback };
 
         /// <summary>Start a new recording, with its first line if there is one, in the first folder that takes it.</summary>
-        private static bool Create(string nameEnd, string firstLine)
+        private static bool Create(string nameEnd, string firstLine, string[] folders)
         {
             string name = $"{DateTime.Now:yyyyMMdd_HHmmss}{nameEnd}";
-            foreach (string folder in Folders())
+            foreach (string folder in folders)
             {
                 try
                 {
@@ -104,7 +117,8 @@ namespace HsPuzzleBridge
         {
             string newest = null;
             DateTime newestTime = DateTime.MinValue;
-            foreach (string folder in Folders())
+            // In every folder, whatever is set by now: a reconnect belongs to its game's file.
+            foreach (string folder in Folders().Concat(OtherFolders()))
             {
                 try
                 {
@@ -180,7 +194,7 @@ namespace HsPuzzleBridge
                 if (_writer == null && (ended == null || !Resume(ended)))
                 {
                     // Packets with no GotoGameServer seen first (e.g. plugin loaded mid-game): still keep them.
-                    if (!Create("_nosession.jsonl", null))
+                    if (!Create("_nosession.jsonl", null, Folders()))
                     {
                         _skipping = true; // until the next game
                         return;
