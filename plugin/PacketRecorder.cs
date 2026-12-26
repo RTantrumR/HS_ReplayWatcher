@@ -11,6 +11,8 @@ namespace HsPuzzleBridge
     /// recording (a reconnect after a crash, a disconnect or a relaunch) carries on in that file after a
     /// "reconnect" line, with the sequence and the clock continued (the clock across the time away).
     /// Recordings stay plain JSONL; the catalog scan compresses them once their game is over.
+    /// A folder that can't be written to (Windows guards Documents and the Desktop, a drive is full or gone) costs no game:
+    /// the default one takes it, and the Replays page moves it over (ReplayLibrary.SplitSavedDir) once it can.
     /// Connections to the local replay server (watching a replay) aren't recorded unless RecordLocalSessions;
     /// spectating another player's game never is.
     /// </summary>
@@ -23,7 +25,9 @@ namespace HsPuzzleBridge
         private static Stopwatch _clock;
         private static long _clockOffset;
         private static int _seq;
-        private static bool _skipping; // a local session: its packets aren't recorded
+        private static bool _skipping; // a local session, or no folder to write to: its packets aren't recorded
+        private static int _lost; // lines this recording couldn't take (a full disk)
+        private static bool _torn; // the last write failed
 
         public static void StartSession(string metaJson, uint gameHandle, bool local, bool spectating)
         {
@@ -39,7 +43,6 @@ namespace HsPuzzleBridge
                     if (!local) Plugin.Log.LogInfo($"Spectating game {gameHandle}: not recorded");
                     return;
                 }
-                Directory.CreateDirectory(Plugin.Recordings);
                 string resumed = local ? null : FindRecording(gameHandle);
                 if (resumed != null && Resume(resumed))
                 {
@@ -47,36 +50,64 @@ namespace HsPuzzleBridge
                     Plugin.Log.LogInfo($"Game {gameHandle} again: recording continues in {resumed}");
                     return;
                 }
-                string name = $"{DateTime.Now:yyyyMMdd_HHmmss}_game{gameHandle}.jsonl";
-                string path = Path.Combine(Plugin.Recordings, name);
-                _writer = new StreamWriter(path, false, new UTF8Encoding(false)) { AutoFlush = true };
-                _clock = Stopwatch.StartNew();
-                _clockOffset = 0;
-                _seq = 0;
-                WriteLocked("{\"kind\":\"connect\"," + metaJson + "}");
-                Plugin.Log.LogInfo("Recording game packets to " + path);
+                if (Create($"_game{gameHandle}.jsonl", "{\"kind\":\"connect\"," + metaJson + "}")) return;
+                _skipping = true;
+                Plugin.Log.LogError($"Game {gameHandle} isn't recorded: no folder can be written to");
             }
+        }
+
+        /// <summary>The folders a game may be recorded into: the chosen one, then the default one.</summary>
+        private static string[] Folders()
+        {
+            string chosen = Plugin.Recordings, fallback = Plugin.DefaultRecordings;
+            return string.Equals(chosen, fallback, StringComparison.OrdinalIgnoreCase) ? new[] { chosen } : new[] { chosen, fallback };
+        }
+
+        /// <summary>Start a new recording, with its first line if there is one, in the first folder that takes it.</summary>
+        private static bool Create(string nameEnd, string firstLine)
+        {
+            string name = $"{DateTime.Now:yyyyMMdd_HHmmss}{nameEnd}";
+            foreach (string folder in Folders())
+            {
+                try
+                {
+                    Directory.CreateDirectory(folder);
+                    string path = Path.Combine(folder, name);
+                    _writer = new StreamWriter(path, false, new UTF8Encoding(false)) { AutoFlush = true };
+                    _clock = Stopwatch.StartNew();
+                    _clockOffset = 0;
+                    _seq = 0;
+                    if (firstLine == null || WriteLocked(firstLine))
+                    {
+                        Plugin.Log.LogInfo("Recording game packets to " + path);
+                        return true;
+                    }
+                }
+                catch (Exception e) { Plugin.Log.LogError($"Can't record into {folder}: {e.Message}"); }
+                CloseLocked();
+            }
+            return false;
         }
 
         /// <summary>The newest uncompressed recording of game handle written in the last few hours, or null.</summary>
         private static string FindRecording(uint gameHandle)
         {
-            try
+            string newest = null;
+            DateTime newestTime = DateTime.MinValue;
+            foreach (string folder in Folders())
             {
-                string newest = null;
-                DateTime newestTime = DateTime.MinValue;
-                foreach (string path in Directory.GetFiles(Plugin.Recordings, $"*_game{gameHandle}.jsonl"))
+                try
                 {
-                    var t = File.GetLastWriteTimeUtc(path);
-                    if (t > newestTime) { newest = path; newestTime = t; }
+                    if (!Directory.Exists(folder)) continue;
+                    foreach (string path in Directory.GetFiles(folder, $"*_game{gameHandle}.jsonl"))
+                    {
+                        var t = File.GetLastWriteTimeUtc(path);
+                        if (t > newestTime) { newest = path; newestTime = t; }
+                    }
                 }
-                return newest != null && (DateTime.UtcNow - newestTime).TotalHours < ResumeWithinHours ? newest : null;
+                catch (Exception e) { Plugin.Log.LogWarning("Looking for a recording to continue: " + e.Message); }
             }
-            catch (Exception e)
-            {
-                Plugin.Log.LogWarning("Looking for a recording to continue: " + e.Message);
-                return null;
-            }
+            return newest != null && (DateTime.UtcNow - newestTime).TotalHours < ResumeWithinHours ? newest : null;
         }
 
         /// <summary>Open path for appending after its last whole line, continuing its sequence and clock.</summary>
@@ -133,7 +164,12 @@ namespace HsPuzzleBridge
                 if (_writer == null)
                 {
                     // Packets with no GotoGameServer seen first (e.g. plugin loaded mid-game): still keep them.
-                    StartSessionUnlocked();
+                    if (!Create("_nosession.jsonl", null))
+                    {
+                        _skipping = true; // until the next game
+                        return;
+                    }
+                    Plugin.Log.LogWarning("Packet seen before any GotoGameServer");
                 }
                 string b64 = body == null ? "" : Convert.ToBase64String(body, offset, count);
                 WriteLocked($"{{\"kind\":\"packet\",\"dir\":\"{dir}\",\"type\":{type},\"len\":{count},\"body\":\"{b64}\"}}");
@@ -155,30 +191,36 @@ namespace HsPuzzleBridge
             lock (Gate) CloseLocked();
         }
 
-        private static void StartSessionUnlocked()
-        {
-            Directory.CreateDirectory(Plugin.Recordings);
-            string path = Path.Combine(Plugin.Recordings, $"{DateTime.Now:yyyyMMdd_HHmmss}_nosession.jsonl");
-            _writer = new StreamWriter(path, false, new UTF8Encoding(false)) { AutoFlush = true };
-            _clock = Stopwatch.StartNew();
-            _clockOffset = 0;
-            _seq = 0;
-            Plugin.Log.LogWarning("Packet seen before any GotoGameServer; recording to " + path);
-        }
-
         // Every line gets a sequence number and ms since the recording started, prepended into the object.
-        private static void WriteLocked(string jsonObject)
+        private static bool WriteLocked(string jsonObject)
         {
-            string prefix = $"{{\"seq\":{_seq++},\"ms\":{_clockOffset + _clock.ElapsedMilliseconds},";
-            _writer.WriteLine(prefix + jsonObject.Substring(1));
+            string line = $"{{\"seq\":{_seq++},\"ms\":{_clockOffset + _clock.ElapsedMilliseconds}," + jsonObject.Substring(1);
+            try
+            {
+                if (_torn) _writer.WriteLine(); // the line that failed may be there in part: the reader skips it
+                _writer.WriteLine(line);
+                _torn = false;
+                return true;
+            }
+            catch (Exception e)
+            {
+                if (_lost++ == 0) Plugin.Log.LogError("Can't write to the recording: " + e.Message);
+                _torn = true;
+                return false;
+            }
         }
 
         private static void CloseLocked()
         {
-            if (_writer == null) return;
-            try { _writer.Flush(); _writer.Dispose(); }
-            catch (Exception e) { Plugin.Log.LogError("Closing recording failed: " + e); }
+            if (_writer != null)
+            {
+                try { _writer.Flush(); _writer.Dispose(); }
+                catch (Exception e) { Plugin.Log.LogError("Closing recording failed: " + e.Message); }
+                if (_lost > 0) Plugin.Log.LogError($"The recording is missing {_lost} packets that couldn't be written");
+            }
             _writer = null;
+            _lost = 0;
+            _torn = false;
         }
     }
 
