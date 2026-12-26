@@ -28,6 +28,7 @@ import binascii
 import contextlib
 import datetime as dt
 import gzip
+import itertools
 import json
 import math
 import os
@@ -48,6 +49,9 @@ MAX_LINE = 8 << 20  # real ones: up to ~0.75 MB
 MAX_LINES = 200_000  # real ones: up to ~5,500
 MAX_BODY = 4 << 20  # real ones: up to ~0.56 MB
 MAX_STRING = 4096
+
+POWER_HISTORY = 19  # packets.py
+TAG_GAME_SEED = 2042
 
 NUM, INT, STR, BOOL, OPT_STR = "num", "int", "str", "bool", "str?"
 CONNECTION = {
@@ -303,12 +307,39 @@ def game_id(path: Path, out: Path) -> str:
     return f"{when:%Y%m%d_%H%M%S}_game{int(handle) & 0x7FFFFFFF}"
 
 
-def exists(gid: str, folders: list[Path]) -> Path | None:
-    for folder in folders:
-        for suffix in (".jsonl.gz", ".jsonl"):
-            if (folder / f"{gid}{suffix}").is_file():
-                return folder
+def whose_game(path: Path) -> tuple | None:
+    """Which game a recording is of, and whose: the GAME_SEED and the players' account ids of its first CreateGame
+    (each player of a lobby gets a game of their own from the server). None when it can't be read."""
+    try:
+        with gzip.open(path, "rb") if path.name.endswith(".gz") else path.open("rb") as fh:
+            for line in fh:
+                obj = json.loads(line)
+                if obj.get("type") != POWER_HISTORY:
+                    continue
+                for e in decode("PegasusGame.PowerHistory", base64.b64decode(obj["body"])).get("List", []):
+                    if "CreateGame" in e:
+                        game = e["CreateGame"]
+                        seed = next((t["Value"] for t in game["GameEntity"].get("Tags", []) if t["Name"] == TAG_GAME_SEED), 0)
+                        return seed, [(p["GameAccountId"].get("Hi", 0), p["GameAccountId"].get("Lo", 0))
+                                      for p in game.get("Players", [])]
+    except Exception:  # noqa: BLE001 - a file of the player's own folders, damaged or being written
+        pass
     return None
+
+
+def place(gid: str, out: Path, folders: list[Path]) -> tuple[str, Path | None]:
+    """The id for the game in out, and the folder it is already in, if any. The id is a name of the start second and
+    the game handle, so two players' recordings of one match can share it: another game's gets _2, _3 and so on."""
+    game = None
+    for n in itertools.count(1):
+        name = gid if n == 1 else f"{gid}_{n}"
+        there = [f for folder in folders for f in (folder / f"{name}.jsonl.gz", folder / f"{name}.jsonl") if f.is_file()]
+        if not there:
+            return name, None
+        game = game or whose_game(out)
+        for f in there:
+            if whose_game(f) == game:
+                return name, f.parent
 
 
 def import_recording(path: Path, into: Path, known: list[Path], gz: bool) -> dict:
@@ -316,10 +347,9 @@ def import_recording(path: Path, into: Path, known: list[Path], gz: bool) -> dic
     try:
         rebuild(path, gz, tmp)
         g = check_row(tmp)
-        gid = game_id(path, tmp)
+        gid, where = place(game_id(path, tmp), tmp, [into, *known])
         # The game as the page names it (hero card id, place, start "YYYY-MM-DD HH:MM" from the id).
         game = {"id": gid, "hero": g.hero, "place": g.place, "start": f"{gid[:4]}-{gid[4:6]}-{gid[6:8]} {gid[9:11]}:{gid[11:13]}"}
-        where = exists(gid, [into, *known])
         if where is not None:
             return {"result": "exists", **game, "code": "alreadyIn", "detail": where.name,
                     "reason": REASONS["alreadyIn"].format(where.name)}

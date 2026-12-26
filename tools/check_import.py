@@ -3,7 +3,8 @@
     python tools/check_import.py <recording>... [--folder DIR]...
 
 Each real recording is imported into a scratch folder, then its hsserver.share copy (the file a player sends), then
-the same id again (already there). From the first recording, files are made that a hostile sender could send, and
+the same id again (already there). A lobby mate's recording of the same match can carry the same name: it must be
+stored beside the first one, and be already there the next time. From the first recording, files are made that a hostile sender could send, and
 each must be refused with its reason: an unknown field, an unknown line kind, bad base64, a wrong length, a
 protocol field the game doesn't have, a cut body, a control character in a card's name, a card id that would
 break the rows file, a game that isn't Battlegrounds, an unknown note, the connection not first, a gzip bomb, a
@@ -28,6 +29,7 @@ from hsserver.proto import decode, encode  # noqa: E402
 from hsserver.share import share  # noqa: E402
 
 POWER_HISTORY = 19
+GAME_SEED = 2042
 
 
 def lines_of(path: Path) -> list[dict]:
@@ -78,6 +80,19 @@ def renamed_entities(lines: list[dict], name: str) -> list[dict]:
                 x = with_body(x, encode("PegasusGame.PowerHistory", ph))
         out.append(x)
     return out
+
+
+def mates(lines: list[dict]) -> list[dict]:
+    """The recording as another player of the lobby would have it, for the importer: the server gives each player's
+    client a game of its own (another GAME_SEED), with that player's account in it."""
+    p = first_packet(lines, POWER_HISTORY)
+    ph = decode("PegasusGame.PowerHistory", base64.b64decode(lines[p]["body"]))
+    game = ph["List"][0]["CreateGame"]
+    next(t for t in game["GameEntity"]["Tags"] if t["Name"] == GAME_SEED)["Value"] += 1
+    for player in game["Players"]:
+        if player["GameAccountId"]["Lo"]:
+            player["GameAccountId"]["Lo"] += 1
+    return lines[:p] + [with_body(lines[p], encode("PegasusGame.PowerHistory", ph))] + lines[p + 1:]
 
 
 def hostile(lines: list[dict], work: Path) -> list[tuple[str, Path, str]]:
@@ -150,6 +165,15 @@ def main() -> int:
         if sample is None:
             print("no recording imported; no hostile cases made")
             return 1
+        gid = sample.name.split(".")[0]
+        mate = write(work / f"{gid}.jsonl.gz", mates(lines_of(sample)))
+        for what, f, expect in (("a lobby mate's game of the same name", mate, ("imported", f"{gid}_2")),
+                                ("the same one again", mate, ("exists", f"{gid}_2")),
+                                ("the first one again", sample, ("exists", gid))):
+            r = import_file(f, into, [])[0]
+            ok = (r["result"], r["id"]) == expect
+            failed += not ok
+            print(f"{'ok' if ok else 'FAIL'} {what}: {r['result']} ({r['id']})")
         for name, path, expect in hostile(lines_of(sample), work):
             got, why = result(path, tmp / "hostile")
             ok = got == "refused" and expect.lower() in why.lower()
