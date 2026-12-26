@@ -333,8 +333,8 @@ namespace HsPuzzleBridge
             _tip = _tipZone.ShowTooltip(Strings.T("options.tip.title"), Strings.T("options.tip.body"), 0.7f);
             if (_tip == null) return;
             // The zone leaves the panel where it was made: it goes in the bottom inset's empty right half, level
-            // with the two boxes as drawn (a checkbox's parts sit well off its origin), a little towards the
-            // camera, TipWidth of the frame wide.
+            // with the two boxes as drawn (a checkbox's parts sit well off its origin), TipWidth of the frame wide,
+            // and nearer to the camera than the Change folder button, which it overlaps.
             var tr = _tip.transform;
             LayerUtils.SetLayer(_tip.gameObject, _root.layer);
             tr.rotation = _root.transform.rotation;
@@ -346,7 +346,9 @@ namespace HsPuzzleBridge
             float z = (Bounds(_noAskRemove.transform).center.z + Bounds(_noAskDelete.transform).center.z) / 2f;
             tr.position = new Vector3(x, at.position.y + 2f, z);
             tip = Bounds(tr);
-            tr.position += new Vector3(x - tip.center.x, 0f, z - tip.center.z);
+            var button = Bounds(Find(_root.transform, "RestoreDefaultButton"));
+            float raise = Mathf.Clamp(button.max.y + 0.5f - tip.min.y, 0f, 2f * button.size.y);
+            tr.position += new Vector3(x - tip.center.x, raise, z - tip.center.z);
         }
 
         private const float TipWidth = 0.34f;
