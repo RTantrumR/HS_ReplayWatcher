@@ -22,6 +22,9 @@ through a fight, or watch at up to x4.
 - **Replay bar:** previous/next event and turn, pause, speed, and a timeline of the whole game with its fights
   marked. Drag it anywhere or shrink it to its buttons; **F10** hides it.
 - **Keys:** **Space** pause · **←/→** event · **Ctrl+←/→** turn · **Enter/Backspace** one step · **+/−** speed.
+- **Highlights:** hold **F8** for half a second, in a match or while watching a replay, and the turn gets a star on the
+  replay bar, with two buttons to jump between them. The game goes to Saved by itself, and the stars travel with it when
+  you share it. Hold it again to take the star back; **Settings** changes the key.
 - **Recent, Saved and Imported**, as tabs in the page's title. The **star** keeps a game in a folder of your own,
   outside the Hearthstone folder, where updates and reinstalls can't reach it; **Settings** changes the folder and moves
   your games along.
@@ -43,7 +46,7 @@ Windows may warn about an unknown publisher (the setup isn't signed): choose **M
 start Hearthstone from Battle.net as usual.
 
 The setup brings [BepInEx](https://github.com/BepInEx/BepInEx), the mod loader, if your Hearthstone doesn't have
-it yet; one that's already there is left as it is. **Windows, Hearthstone for PC** (made for patch 37.0).
+it yet; one that's already there is left as it is. **Windows, Hearthstone for PC** (made for patch 37.2).
 
 No **Replays** button? Check that `BepInEx\LogOutput.log` in your Hearthstone folder contains
 `HS Replay Watcher loaded`. After a Hearthstone patch the watcher can stop working until it's updated.
