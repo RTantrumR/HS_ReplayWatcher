@@ -1,0 +1,25 @@
+<Project Sdk="Microsoft.NET.Sdk">
+
+  <PropertyGroup>
+    <OutputType>Exe</OutputType>
+    <TargetFramework>net48</TargetFramework>
+    <LangVersion>latest</LangVersion>
+    <NoWarn>MSB3277</NoWarn>
+    <HearthstonePath>E:\Games\Hearthstone\</HearthstonePath>
+    <HearthstoneManagedPath>$(HearthstonePath)Hearthstone_Data\Managed\</HearthstoneManagedPath>
+    <BepInExPath>$(HearthstonePath)BepInEx\core\</BepInExPath>
+  </PropertyGroup>
+
+  <!-- Read where they are, never copied: the game's own code is what the check runs. -->
+  <ItemGroup>
+    <Reference Include="$(BepInExPath)0Harmony.dll" Private="false" />
+    <Reference Include="$(BepInExPath)Mono.Cecil.dll" Private="false" />
+    <Reference Include="$(HearthstoneManagedPath)Assembly-CSharp.dll" Private="false" />
+    <Reference Include="$(HearthstoneManagedPath)PlayMaker.dll" Private="false" />
+    <Reference Include="$(HearthstoneManagedPath)UnityEngine.CoreModule.dll" Private="false" />
+    <Reference Include="$(HearthstoneManagedPath)Blizzard.T5.Game.dll" Private="false" />
+    <Reference Include="$(HearthstoneManagedPath)Blizzard.T5.Core.dll" Private="false" />
+    <PackageReference Include="Microsoft.NETFramework.ReferenceAssemblies" Version="1.0.2" PrivateAssets="all" />
+  </ItemGroup>
+
+</Project>
