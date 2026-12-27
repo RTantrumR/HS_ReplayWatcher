@@ -6,7 +6,7 @@ reconnect stubs and files without a game. Reading a game means decoding its Powe
 match), so results are cached in ``<folder>/.catalog.json`` by file name, size and mtime. Rows in
 ``<folder>/.catalog.seed.txt`` (made-up games from tools/seed_catalog.py, for testing the page) are listed too.
 
-    python -m hsserver.catalog [recordings/] [--keep N] [--fallback <folder>] [--saved <folder>] [--logs <folder>]
+    python -m hsserver.catalog [recordings/] [--keep N] [--starred <file>] [--fallback <folder>] [--saved <folder>] [--logs <folder>]
 """
 from __future__ import annotations
 
@@ -25,16 +25,17 @@ from pathlib import Path
 
 from .gamestate import GameState
 from .proto import decode
-from .recording import Recording, compress, game_id, load, recordings
+from .recording import Recording, compress, game_id, highlights, load, recordings
 
 log = logging.getLogger("catalog")
 
 CACHE_NAME = ".catalog.json"
 ROWS_NAME = ".catalog.txt"  # the same games as rows (see row()), read by the plugin's Replays page
 SEED_NAME = ".catalog.seed.txt"  # made-up rows (tools/seed_catalog.py), listed with the real games
-CACHE_VERSION = 11  # 4: spectated games left out of recordings (recording.watching_another); 5: place only when over;
+CACHE_VERSION = 12  # 4: spectated games left out of recordings (recording.watching_another); 5: place only when over;
 # 6: the 2x2 grid of hero powers and trinkets (see icon_grid); 7: the final board's keywords; 8: the final hand;
-# 9: a hero power traded away by a quest (traded_hero_power); 10: its quest's goal; 11: the icons' text tags
+# 9: a hero power traded away by a quest (traded_hero_power); 10: its quest's goal; 11: the icons' text tags;
+# 12: the highlighted turns
 HANDSHAKE, POWER_HISTORY, ENTITY_CHOICES, BG_RATING_CHANGE = 168, 19, 17, 34
 TAG_TURN, TAG_HERO_ENTITY, TAG_PLAYER_LEADERBOARD_PLACE = 20, 27, 1373
 TAG_PREMIUM, TAG_HEALTH, TAG_ATK, TAG_DAMAGE, TAG_ZONE, TAG_CONTROLLER, TAG_PLAYER_ID = 12, 45, 47, 44, 49, 50, 30
@@ -88,6 +89,7 @@ class Game:
     # The icons' TEXT_TAGS at the end, by slot (h0, h1, t0, t1, q, r; see row): [tag, value] pairs, so their hover
     # cards show the game's end (counters, alternate texts, costs).
     icon_tags: dict[str, list[list[int]]] = field(default_factory=dict)
+    highlights: int = 0  # how many turns the player highlighted
 
 
 def is_local_session(rec: Recording) -> bool:
@@ -239,6 +241,7 @@ def _read_game(path: Path) -> Game:
         hand=[card_entry(e) for e in hand[:10]],
         hp_quest=hp_quest,
         icon_tags=icon_tags,
+        highlights=len(highlights(rec)),
     )
 
 
@@ -296,17 +299,18 @@ def icon_grid(hero_powers: list, trinkets: list, was_hero_power: set[int], name:
 
 
 def row(g: Game) -> str:
-    """id|start|hero|place|turns|minutes|rating|change|board|hero powers|trinkets|hand|hero power quest|icon tags:
+    """id|start|hero|place|turns|minutes|rating|change|board|hero powers|trinkets|hand|hero power quest|icon tags|highlights:
     rating/change empty when unknown; board and hand comma-separated card:attack:health:golden[:keywords]; hero
     powers and trinkets comma-separated: the icon grid's top and bottom cells (see icon_grid; a top cell may hold a
     trinket); then the quest and reward that traded the hero power away and the quest's goal (see
     traded_hero_power), comma-separated, or empty; then the icons' text tags as slot:tag=value;tag=value, comma-
-    separated (slots h0, h1 the top cells, t0, t1 the bottom ones, q and r that quest and reward)."""
+    separated (slots h0, h1 the top cells, t0, t1 the bottom ones, q and r that quest and reward); then how many turns
+    the player highlighted."""
     tags = ",".join(f"{slot}:" + ";".join(f"{t}={v}" for t, v in pairs) for slot, pairs in g.icon_tags.items())
     return (f"{g.id}|{g.start}|{g.hero}|{g.place}|{g.turns}|{g.minutes}|"
             f"{'' if g.rating is None else g.rating}|{'' if g.change is None else g.change}|"
             + _cards(g.board) + f"|{','.join(g.hero_powers)}|{','.join(g.trinkets)}|" + _cards(g.hand)
-            + f"|{','.join(g.hp_quest)}|{tags}")
+            + f"|{','.join(g.hp_quest)}|{tags}|{g.highlights}")
 
 
 def _parse_tags(field: str) -> dict[str, list[list[int]]]:
@@ -338,7 +342,8 @@ def parse_row(line: str) -> Game | None:
                     hero_powers=[x for x in f[9].split(",") if x], trinkets=[x for x in f[10].split(",") if x],
                     hand=_parse_cards(f[11]) if len(f) > 11 else [],
                     hp_quest=[x for x in f[12].split(",") if x] if len(f) > 12 else [],
-                    icon_tags=_parse_tags(f[13]) if len(f) > 13 else {})
+                    icon_tags=_parse_tags(f[13]) if len(f) > 13 else {},
+                    highlights=int(f[14]) if len(f) > 14 else 0)
     except ValueError:
         return None
 
@@ -354,6 +359,20 @@ def _read_rows(path: Path) -> dict[str, Game]:
 
 def _seeds(folder: Path) -> list[Game]:
     return list(_read_rows(folder / SEED_NAME).values())
+
+
+def _starred(listed: str | None, saved: str | None) -> set[str]:
+    """The games (ids) whose highlights are taken care of: those on the plugin's list of the ones it has saved, whatever
+    became of them since, and those in the saved folder. What can't be read counts as not saved."""
+    ids: set[str] = set()
+    try:
+        if saved:
+            ids.update(map(game_id, recordings(saved)))
+        if listed:
+            ids.update(Path(listed).read_text(encoding="utf-8").split())
+    except (OSError, ValueError):
+        pass
+    return ids
 
 
 def _read_cache(folder: Path) -> dict[str, dict]:
@@ -381,7 +400,7 @@ def _is_game(entry: object, gid: str) -> bool:
     if not isinstance(entry, dict) or entry.keys() != {f.name for f in fields(Game)} or entry["id"] != gid:
         return False
     g = Game(**entry)
-    return (texts([g.start, g.hero]) and all_of([g.place, g.turns, g.minutes], int, int, int)
+    return (texts([g.start, g.hero]) and all_of([g.place, g.turns, g.minutes, g.highlights], int, int, int, int)
             and all(isinstance(rating, (int, type(None))) for rating in (g.rating, g.change))
             and cards(g.board) and cards(g.hand) and texts(g.hero_powers) and texts(g.trinkets) and texts(g.hp_quest)
             and isinstance(g.icon_tags, dict) and all(isinstance(tags, list) and all(all_of(pair, int, int) for pair in tags)
@@ -434,11 +453,12 @@ def _catalogue(path: Path, known: dict | None) -> tuple[Path, dict]:
 
 
 def scan(folder: str | Path, keep: int | None = None, seed: dict[str, dict] | None = None,
-         also: list[Game] | None = None) -> list[Game]:
+         also: list[Game] | None = None, starred: set[str] | None = None) -> list[Game]:
     """Every replayable game in folder, newest first; reads only files the cache doesn't know as they are.
     A game's recording is compressed once the game is over for the player (a placement) or its file has been
     left alone long enough that no reconnect will carry it on. With keep, the recordings of all but the newest
-    keep games are deleted (see _beyond; made-up seed rows aren't files and don't count). seed is another folder's cache
+    keep games are deleted (see _beyond; made-up seed rows aren't files and don't count), but none with a highlight
+    that isn't among starred (ids; see _starred). seed is another folder's cache
     (the recordings' one, for the saved folder): a file copied from there, same name, size and write time, is
     known without decoding. also is games of another folder to list with these (one that takes no rows file).
     The newest are read first, and every game read is written down at once, beside what was
@@ -479,7 +499,11 @@ def scan(folder: str | Path, keep: int | None = None, seed: dict[str, dict] | No
             unread = [before[i] for i in map(game_id, waiting) if i in before]
             _write_rows(folder, sorted(games + unread + others, key=played, reverse=True))
     if keep is not None and keep > 0:
+        unsaved = {g.id for g in games if g.highlights} - (starred or set())
         for gid in _beyond(paths, keep):
+            if gid in unsaved:
+                log.info("keeping %s: it has highlights and isn't saved yet", paths[gid].name)
+                continue
             try:
                 paths[gid].unlink()
                 fresh.pop(paths[gid].name, None)
@@ -534,6 +558,8 @@ def main() -> int:
     ap = argparse.ArgumentParser(description="Catalog the replayable games of a recordings folder.")
     ap.add_argument("folder", nargs="?", default="recordings")
     ap.add_argument("--keep", type=int, help="delete the recordings of all but the newest KEEP games")
+    ap.add_argument("--starred", help="the plugin's list of the highlighted games it has saved, one id a line: any other "
+                                      "game with a highlight stays, unless --saved has it")
     ap.add_argument("--fallback", help="also catalog this folder, where games are recorded while the first one can't be "
                                        "written to (its own catalog files, nothing deleted)")
     ap.add_argument("--saved", help="also catalog this folder of saved games (its own catalog files; nothing deleted)")
@@ -541,6 +567,7 @@ def main() -> int:
                                    "its own catalog files, nothing deleted)")
     args = ap.parse_args()
     failed = False
+    starred = _starred(args.starred, args.saved)
     unwritten: list[Game] = []  # the games that a folder's rows file couldn't take: the first one's go with the fallback's
     seeds = {"": args.fallback, "saved: ": args.folder}  # where a folder's files come from: their games are known there
     for name, folder in (("", args.folder), ("fallback: ", args.fallback), ("saved: ", args.saved), ("logs: ", args.logs)):
@@ -551,7 +578,7 @@ def main() -> int:
             if needed:
                 Path(folder).mkdir(parents=True, exist_ok=True)
             games = scan(folder, keep=None if name else args.keep, also=unwritten if name == "fallback: " else None,
-                         seed=_read_cache(Path(seeds[name])) if seeds.get(name) else None)
+                         seed=_read_cache(Path(seeds[name])) if seeds.get(name) else None, starred=starred)
             rows = _read_rows(Path(folder) / ROWS_NAME)
             unwritten = [g for g in games if g.id not in rows]
             if unwritten and (name or not args.fallback):

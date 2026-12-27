@@ -82,7 +82,7 @@ PATTERNS = {
     "source": re.compile(r"[a-z]{1,16}"),
     "logFile": re.compile(r"[\w .()\-]{1,96}"),
     "dir": re.compile(r"S2C|C2S"),
-    "text": re.compile(r"block -?\d{1,10} -?\d{1,10} -?\d{1,10}|combat_done"),
+    "text": re.compile(r"block -?\d{1,10} -?\d{1,10} -?\d{1,10}|combat_done|(?:un)?highlight [1-9][0-9]?"),
 }
 CONTROL = re.compile(r"[\x00-\x08\x0b\x0c\x0e-\x1f\x7f]")
 CARD_ID = re.compile(r"[A-Za-z0-9_]{1,64}")

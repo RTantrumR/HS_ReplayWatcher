@@ -51,7 +51,7 @@ from .labels import label_points
 from .packets import FrameReader, decode_raw, encode_varint_fields, frame, packet_name
 from .proto import decode, encode
 from .combatblocks import split as split_combat_blocks
-from .recording import Recording
+from .recording import Recording, highlights
 
 if TYPE_CHECKING:
     from .library import Library
@@ -296,6 +296,9 @@ class ReplayData:
         self.end = max([float(self.plan[-1][0]) if self.plan else 0.0] + self.point_times[-1:])
         # Never rewind before the hero pick has resolved: the hero screen can't be reopened.
         self.rewind_floor = self.action_ends[0] if self.action_ends else 0.0
+        # The turns the player highlighted -> when; only those the timeline has.
+        turns = {p.turn for p in self.points if p.kind != "combat block"}
+        self.highlights = {turn: ms - t0 for turn, ms in highlights(rec).items() if turn in turns}
         self.back_landing = self._back_landings()
         log.info("%d actions, %d combats -> %d replay points", len(self.actions), len(self.combats), len(self.points))
         t = time.perf_counter()
@@ -393,12 +396,14 @@ class ReplayData:
     def points_page(self, start: int) -> str:
         """Reply to "points <start>": up to POINTS_PER_PAGE points, one per line, for the plugin's panel.
 
-        "points=<start>;total=<n>;end=<ms>;combats=<start>-<end>,...;gaps=<start>-<land>,...;" then lines
+        "points=<start>;total=<n>;end=<ms>;combats=<start>-<end>,...;gaps=<start>-<land>,...;highlights=<turn>:<ms>,...;"
+        then lines
         "index|vt ms|turn|kind|verb|card|target|arg|back ms"; kind is a (action), cs (combat start), cb (a combat
         block, see combatblocks), ce (combat end) or rc (where a reconnect landed); card/target are card ids; back is where a step back to it lands
         (back_landing). end is the timeline's length; each combat spans from its
         start to its "combat end" point (where the player was back in the shop), as the timeline shows it; each gap
-        from the last packet before a drop to where its reconnect landed.
+        from the last packet before a drop to where its reconnect landed. highlights (left out when there are none):
+        the turns the player highlighted, and when.
         """
         start = max(0, start)
         kinds = {"action": "a", "combat start": "cs", "combat block": "cb", "combat end": "ce", "reconnect": "rc"}
@@ -411,8 +416,9 @@ class ReplayData:
         if self.open_combat is not None:  # the game's last combat runs to the timeline's end
             combats += ("," if combats else "") + f"{self.open_combat:.0f}-{self.end:.0f}"
         gaps = ",".join(f"{g.start:.0f}-{g.land:.0f}" for g in self.gaps)
+        marks = ",".join(f"{turn}:{ms:.0f}" for turn, ms in self.highlights.items())
         return (f"points={start};total={len(self.points)};end={self.end:.0f};combats={combats};gaps={gaps};"
-                + "\n".join(lines))
+                + (f"highlights={marks};" if marks else "") + "\n".join(lines))
 
     def time_target(self, t: float, direction: int) -> float:
         """Where a seek to time t (ms) lands. Inside a combat's span (start to its "combat end" point) it lands on

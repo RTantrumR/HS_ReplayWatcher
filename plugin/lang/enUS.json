@@ -140,6 +140,10 @@
   "share.clipboardBusy": "Replays: the clipboard is busy, try again",
   "share.copied": "Replay copied: paste it into a chat with Ctrl+V",
 
+  "highlight.on": "Turn {0} highlighted",
+  "highlight.off": "Turn {0} is no longer highlighted",
+  "highlight.notRecorded": "This game isn't being recorded, so the turn can't be highlighted",
+
   "library.cantStart": "Replays: can't start a game right now",
   "library.dropped": "Replays: your replay is loaded, but you're in a game or looking for one. Watch it again later.",
   "library.tooLong": "Replays: the replay took too long to load (see BepInEx/replay_server.log)",

@@ -11,6 +11,7 @@ import gzip
 import json
 import logging
 import os
+import re
 from dataclasses import dataclass, field
 from pathlib import Path
 
@@ -19,6 +20,8 @@ from .packets import packet_name
 log = logging.getLogger("recording")
 
 SUFFIXES = (".jsonl.gz", ".jsonl")
+# The player highlighted a turn, or took it back (plugin HighlightNote.cs).
+HIGHLIGHT_NOTE = re.compile(r"(un)?highlight ([1-9][0-9]?)")
 
 
 @dataclass
@@ -117,6 +120,20 @@ def load(path: str | Path) -> Recording:
             elif kind == "reconnect":
                 rec.reconnects.append(obj)
     return rec
+
+
+def highlights(rec: Recording) -> dict[int, int]:
+    """The turns the player highlighted while playing: turn -> when (the note's ms), in turn order. A turn taken back
+    is gone; one highlighted again counts from then. The turn is the plugin's: at the moment of a note in a fight the
+    server's packets are already on the next turn."""
+    out: dict[int, int] = {}
+    for note in rec.notes:
+        m = HIGHLIGHT_NOTE.fullmatch(str(note.get("text")))
+        if m and m[1]:
+            out.pop(int(m[2]), None)
+        elif m:
+            out[int(m[2])] = note["ms"]
+    return dict(sorted(out.items()))
 
 
 def compress(path: str | Path) -> Path:

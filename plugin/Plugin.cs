@@ -19,8 +19,8 @@ namespace HsPuzzleBridge
         internal static ConfigEntry<int> LocalServerPort;
         internal static ConfigEntry<int> LocalGameHandle;
         internal static ConfigEntry<int> ControlPort, KeepGames;
-        internal static ConfigEntry<KeyCode> PanelToggleKey;
-        internal static ConfigEntry<float> EditorX, EditorY, BarX, BarY, ActionBoost, ActionBoostSeconds;
+        internal static ConfigEntry<KeyCode> PanelToggleKey, HighlightKey;
+        internal static ConfigEntry<float> HighlightHoldSeconds, EditorX, EditorY, BarX, BarY, ActionBoost, ActionBoostSeconds;
         internal static ConfigEntry<bool> BarCompact, FrameProbe, NoAskRemove, NoAskDelete;
         internal static ConfigEntry<KeyCode> UiDumpKey, EditorKey;
         internal static ConfigEntry<string> PythonExe, ServerDir, RowLayout, SavedDir, MovingFrom, IssuesUrl, SortSaved, SortImported;
@@ -40,6 +40,11 @@ namespace HsPuzzleBridge
             RecordOtherModes = Config.Bind("Recorder", "RecordOtherModes", false,
                 "Also record the games of the other modes, into a folder of their own (Other, beside Recent, or in " +
                 "%LOCALAPPDATA%\\HS Replay Watcher until a folder is chosen); a dev aid: the Replays page never lists them.");
+            HighlightKey = Config.Bind("Recorder", "HighlightKey", KeyCode.F8,
+                "Held in a Battlegrounds match, it marks the turn as a highlight, and the replay is saved by itself (holding it " +
+                "again in the same turn takes that back). None: off.");
+            HighlightHoldSeconds = Config.Bind("Recorder", "HighlightHoldSeconds", 0.5f, new ConfigDescription(
+                "How long HighlightKey has to be held.", new AcceptableValueRange<float>(0.2f, 3f)));
             LocalServerHost = Config.Bind("LocalServer", "Host", "127.0.0.1", "Local game server address.");
             LocalServerPort = Config.Bind("LocalServer", "Port", 3724, "Local game server port.");
             LocalGameHandle = Config.Bind("LocalServer", "GameHandle", 1, "Game handle sent in the handshake (must be non-zero).");
@@ -152,6 +157,7 @@ namespace HsPuzzleBridge
             if (!Patches.ReplaysWork)
             {
                 CombatDoneNote.Update(); // the recorder's
+                HighlightNote.Update(); // so is this: the marks are there once an updated plugin shows the replay
                 return;
             }
             if (!FrameProbe.Value)
@@ -172,6 +178,7 @@ namespace HsPuzzleBridge
                 ReplaysUi.PollTour();
                 SpectatorJoin.Update();
                 CombatDoneNote.Update();
+                HighlightNote.Update();
                 UiDump.Update();
                 RopeOnReplayClock.DriveRope();
                 ReplayTelemetry.Update();
@@ -195,6 +202,7 @@ namespace HsPuzzleBridge
             Probe("tour", ReplaysUi.PollTour);
             Probe("spectator", SpectatorJoin.Update);
             Probe("combatnote", CombatDoneNote.Update);
+            Probe("highlight", HighlightNote.Update);
             Probe("dump", UiDump.Update);
             Probe("rope", RopeOnReplayClock.DriveRope);
             Probe("telemetry", ReplayTelemetry.Update);

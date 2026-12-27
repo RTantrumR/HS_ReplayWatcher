@@ -1,4 +1,5 @@
 using System;
+using System.Collections.Generic;
 using System.Diagnostics;
 using System.IO;
 using System.Linq;
@@ -34,6 +35,7 @@ namespace HsPuzzleBridge
         private static bool _skipping; // a local session, or no folder to write to: its packets aren't recorded
         private static int _lost; // lines this recording couldn't take (a full disk)
         private static bool _torn; // the last write failed
+        private static readonly HashSet<int> Highlighted = new HashSet<int>(); // the turns marked in this recording (HighlightNote)
 
         /// <summary>A connection to the game that game names (its address, port and handle, as RecordConnect writes them
         /// into the file's first line); metaJson is the rest of that line. otherMode names a game type that isn't
@@ -99,6 +101,7 @@ namespace HsPuzzleBridge
                     _clock = Stopwatch.StartNew();
                     _clockOffset = 0;
                     _seq = 0;
+                    Highlighted.Clear();
                     if (firstLine == null || WriteLocked(firstLine))
                     {
                         Plugin.Log.LogInfo("Recording game packets to " + path);
@@ -144,12 +147,13 @@ namespace HsPuzzleBridge
             try
             {
                 string lastLine = null, wholeLine = null;
+                Highlighted.Clear();
                 bool endsWithNewline = true;
                 using (var reader = new StreamReader(path, new UTF8Encoding(false)))
                 {
                     string line;
                     while ((line = reader.ReadLine()) != null)
-                        if (line.Length > 0) { wholeLine = lastLine; lastLine = line; }
+                        if (line.Length > 0) { wholeLine = lastLine; lastLine = line; HighlightNote.Read(line, Highlighted); }
                 }
                 using (var fs = File.OpenRead(path))
                     if (fs.Length > 0) { fs.Seek(-1, SeekOrigin.End); endsWithNewline = fs.ReadByte() == '\n'; }
@@ -189,9 +193,7 @@ namespace HsPuzzleBridge
             lock (Gate)
             {
                 if (_skipping) return;
-                // A packet after the connection's end belongs to the game that just closed.
-                string ended = _writer == null && _game != null ? FindRecording(_game, _gameHandle) : null;
-                if (_writer == null && (ended == null || !Resume(ended)))
+                if (_writer == null && !Reopen()) // a packet after the connection's end belongs to the game that just closed
                 {
                     // Packets with no GotoGameServer seen first (e.g. plugin loaded mid-game): still keep them.
                     if (!Create("_nosession.jsonl", null, Folders()))
@@ -206,13 +208,40 @@ namespace HsPuzzleBridge
             }
         }
 
-        public static void Note(string text)
+        /// <summary>The recording of the game whose connection has ended, open again.</summary>
+        private static bool Reopen()
         {
-            if (!Plugin.RecorderEnabled.Value) return;
+            string ended = _game != null ? FindRecording(_game, _gameHandle) : null;
+            return ended != null && Resume(ended);
+        }
+
+        /// <summary>False if no recording took it.</summary>
+        public static bool Note(string text)
+        {
+            if (!Plugin.RecorderEnabled.Value) return false;
             lock (Gate)
             {
-                if (_writer == null || _skipping) return;
-                WriteLocked("{\"kind\":\"note\",\"text\":" + Json.Str(text) + "}");
+                if (_writer == null || _skipping) return false;
+                return WriteLocked("{\"kind\":\"note\",\"text\":" + Json.Str(text) + "}");
+            }
+        }
+
+        /// <summary>Marks the turn as a highlight, or takes the mark back if this recording has it (marked before a crash or
+        /// a reconnect too). True: marked, false: taken back, null: the game isn't being recorded. The client has closed the
+        /// connection by the time it shows the game's end, and with it the recording: then it is opened for the note.</summary>
+        public static bool? ToggleHighlight(int turn)
+        {
+            if (!Plugin.RecorderEnabled.Value) return null;
+            lock (Gate)
+            {
+                bool ended = _writer == null;
+                if (_skipping || (ended && !Reopen())) return null;
+                bool on = !Highlighted.Contains(turn);
+                bool written = Note(HighlightNote.Text(turn, on));
+                if (written && on) Highlighted.Add(turn);
+                else if (written) Highlighted.Remove(turn);
+                if (ended) CloseLocked();
+                return written ? on : (bool?)null;
             }
         }
 
