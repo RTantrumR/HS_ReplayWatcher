@@ -51,7 +51,7 @@
   "options.key.usedByGame": "La touche {0} est utilisée par le jeu",
   "options.key.refused": "La touche {0} ne peut pas être utilisée",
   "options.key.tip.title": "Marquer un moment fort",
-  "options.key.tip.body": "Maintenez la touche pendant une partie de Champs de bataille pour marquer le tour comme moment fort. La partie rejoint alors « Enregistrés » avec ce moment fort. Maintenez à nouveau la touche au même tour pour retirer le moment fort.\nClic droit sur une touche pour la dissocier.",
+  "options.key.tip.body": "Maintenez la touche pendant une partie de Champs de bataille ou un replay pour marquer le tour comme moment fort. La partie rejoint alors « Enregistrés » avec ce moment fort. Maintenez à nouveau la touche au même tour pour retirer le moment fort.\nClic droit sur une touche pour la dissocier.",
   "options.openFolder": "Ouvrir le dossier",
   "options.changeFolder": "Changer de dossier",
   "options.done": "@GLOBAL_DONE",

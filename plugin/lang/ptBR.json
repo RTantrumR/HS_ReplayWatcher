@@ -51,7 +51,7 @@
   "options.key.usedByGame": "O jogo já usa {0}",
   "options.key.refused": "Não é possível usar {0}",
   "options.key.tip.title": "Destacar um turno",
-  "options.key.tip.body": "Segure a tecla durante uma partida de Campos de Batalha para destacar o turno. A partida então vai para Salvos com o seu destaque. Segure de novo no mesmo turno para tirar o destaque.\nClique com o botão direito em uma tecla para remover a atribuição.",
+  "options.key.tip.body": "Segure a tecla durante uma partida de Campos de Batalha ou um replay para destacar o turno. A partida então vai para Salvos com o seu destaque. Segure de novo no mesmo turno para tirar o destaque.\nClique com o botão direito em uma tecla para remover a atribuição.",
   "options.openFolder": "Abrir pasta",
   "options.changeFolder": "Alterar pasta",
   "options.done": "@GLOBAL_DONE",

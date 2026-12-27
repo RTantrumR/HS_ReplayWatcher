@@ -235,12 +235,16 @@ namespace HsPuzzleBridge
             return true;
         }
 
+        /// <summary>A move has been made and the client isn't there yet: its answer may still be on the way, or it drains the old
+        /// timeline or rebuilds the board.</summary>
+        public static bool MoveLanding =>
+            InLocalGame && (Time.unscaledTime - _moveAt < MoveAnswerSeconds || Rewinding || SeekDrain.Draining);
+
         private static void UpdateMoveSettling()
         {
             if (!MoveSettling) return;
             float now = Time.unscaledTime;
-            bool busy = now - _moveAt < MoveAnswerSeconds || Rewinding || SeekDrain.Draining
-                        || (GameState.Get()?.GetPowerProcessor()?.HasTaskLists() ?? false);
+            bool busy = MoveLanding || (GameState.Get()?.GetPowerProcessor()?.HasTaskLists() ?? false);
             if (busy) _idleSince = -1f;
             else if (_idleSince < 0f) _idleSince = now;
             if ((_idleSince >= 0f && now - _idleSince >= IdleSeconds) || now - _moveAt > MoveSettleLimitSeconds)

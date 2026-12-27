@@ -42,8 +42,8 @@ namespace HsPuzzleBridge
                 "Also record the games of the other modes, into a folder of their own (Other, beside Recent, or in " +
                 "%LOCALAPPDATA%\\HS Replay Watcher until a folder is chosen); a dev aid: the Replays page never lists them.");
             HighlightKey = Config.Bind("Recorder", "HighlightKey", KeyCode.F8,
-                "Held in a Battlegrounds match, it marks the turn as a highlight, and the replay is saved by itself (holding it " +
-                "again in the same turn takes that back). None: off. The Replays page's settings change it.");
+                "Held in a Battlegrounds match or in a replay, it marks the turn as a highlight, and the replay is saved by itself " +
+                "(holding it again in the same turn takes that back). None: off. The Replays page's settings change it.");
             HighlightHoldSeconds = Config.Bind("Recorder", "HighlightHoldSeconds", 0.5f, new ConfigDescription(
                 "How long HighlightKey has to be held.", new AcceptableValueRange<float>(0.2f, 3f)));
             LocalServerHost = Config.Bind("LocalServer", "Host", "127.0.0.1", "Local game server address.");

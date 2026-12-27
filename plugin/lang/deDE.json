@@ -51,7 +51,7 @@
   "options.key.usedByGame": "{0} wird vom Spiel verwendet",
   "options.key.refused": "{0} kann nicht verwendet werden",
   "options.key.tip.title": "Zug als Highlight markieren",
-  "options.key.tip.body": "Haltet die Taste während eines Schlachtfeld-Spiels gedrückt, um den Zug als Highlight zu markieren. Das Spiel kommt dann mit Eurem Highlight zu „Gespeichert“. Haltet sie im selben Zug erneut gedrückt, um das Highlight zurückzunehmen.\nEin Rechtsklick auf eine Taste entfernt die Belegung.",
+  "options.key.tip.body": "Haltet die Taste während eines Schlachtfeld-Spiels oder in einem Replay gedrückt, um den Zug als Highlight zu markieren. Das Spiel kommt dann mit Eurem Highlight zu „Gespeichert“. Haltet sie im selben Zug erneut gedrückt, um das Highlight zurückzunehmen.\nEin Rechtsklick auf eine Taste entfernt die Belegung.",
   "options.openFolder": "Ordner öffnen",
   "options.changeFolder": "Ordner ändern",
   "options.done": "@GLOBAL_DONE",

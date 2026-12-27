@@ -147,20 +147,30 @@ namespace HsPuzzleBridge
             try
             {
                 string lastLine = null, wholeLine = null;
+                long ms = 0; // the latest: a highlight made in the replay stands at the end with the moment it was made at
                 Highlighted.Clear();
                 bool endsWithNewline = true;
                 using (var reader = new StreamReader(path, new UTF8Encoding(false)))
                 {
                     string line;
                     while ((line = reader.ReadLine()) != null)
-                        if (line.Length > 0) { wholeLine = lastLine; lastLine = line; HighlightNote.Read(line, Highlighted); }
+                    {
+                        if (line.Length == 0) continue;
+                        if (lastLine != null) ms = Math.Max(ms, JsonNumber(lastLine, "\"ms\":"));
+                        wholeLine = lastLine;
+                        lastLine = line;
+                        HighlightNote.Read(line, Highlighted);
+                    }
                 }
                 using (var fs = File.OpenRead(path))
                     if (fs.Length > 0) { fs.Seek(-1, SeekOrigin.End); endsWithNewline = fs.ReadByte() == '\n'; }
                 // A crash can cut the last line short: the reader skips it, so carry on from the line before.
-                if (endsWithNewline) wholeLine = lastLine;
+                if (endsWithNewline && lastLine != null)
+                {
+                    wholeLine = lastLine;
+                    ms = Math.Max(ms, JsonNumber(lastLine, "\"ms\":"));
+                }
                 int seq = wholeLine != null ? (int)JsonNumber(wholeLine, "\"seq\":") + 1 : 0;
-                long ms = wholeLine != null ? JsonNumber(wholeLine, "\"ms\":") : 0;
                 long away = (long)(DateTime.UtcNow - File.GetLastWriteTimeUtc(path)).TotalMilliseconds;
                 _writer = new StreamWriter(path, true, new UTF8Encoding(false)) { AutoFlush = true };
                 if (!endsWithNewline) _writer.WriteLine();

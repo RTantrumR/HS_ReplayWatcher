@@ -11,11 +11,12 @@ import asyncio
 import gzip
 import logging
 import time
+import zlib
 from collections import OrderedDict
 from pathlib import Path
 
 from .catalog import Game, row, scan
-from .recording import find, game_id, load
+from .recording import SUFFIXES, find, game_id, load, note_highlight
 from .replay import ReplayData
 
 log = logging.getLogger("library")
@@ -28,6 +29,7 @@ RESCAN_AFTER_S = 5.0
 ASK_AGAIN_S = 1.0
 # A file that can't be opened (in use by the scan, a copy, an antivirus) is tried again this long before it has failed.
 LOCKED_FOR_S, LOCKED_RETRY_S = 3.0, 0.2
+NOTE_FOR_S = 8.0  # the same for one that can't be replaced, for a highlight: nobody is kept waiting by it
 
 
 class Library:
@@ -50,6 +52,7 @@ class Library:
         self._requested: str | None = None
         self._asked_at = 0.0  # when request was last called
         self._loaded: OrderedDict[str, ReplayData] = OrderedDict()
+        self._marking = asyncio.Lock()
 
     # ------------------------------------------------------------------ catalog
 
@@ -92,10 +95,14 @@ class Library:
         self.state, self.code, self.detail = "error", code, detail
         self.error = {"noRecording": "no recording {0}", "loadFailed": "{0}"}[code].format(detail)
 
+    @property
+    def _folders(self) -> list[Path]:
+        return [f for f in (self.folder, self.fallback, self.saved, self.logs, self.example) if f]
+
     def _find(self, game_id: str) -> Path | None:
         if Path(game_id).name == game_id:
-            for folder in (self.folder, self.fallback, self.saved, self.logs, self.example):
-                path = find(folder, game_id) if folder else None
+            for folder in self._folders:
+                path = find(folder, game_id)
                 if path:
                     return path
         return None
@@ -153,6 +160,50 @@ class Library:
             self._loaded.popitem(last=False)
         if self._requested == game_id:  # a later request wins
             self._set_current(game_id, data)
+
+    # ------------------------------------------------------------------ highlights
+
+    async def toggle_highlight(self, data: ReplayData, turn: int, ms: float) -> tuple[int, bool]:
+        """The player highlights the turn they are watching, at ms of the replay, or takes that back: (the turn, whether it
+        is highlighted now). A turn the timeline doesn't have counts as the one before it. The recording takes it before
+        the replay does; raises if it can't (FileNotFoundError: there is none any more)."""
+        async with self._marking:  # one after the other: the second press takes back what the first one set
+            turn = max((t for t in data.turns if t <= turn), default=data.turns[0])
+            on = turn not in data.highlights
+            note = data.highlight_note(turn, on, ms)
+            gid = game_id(data.rec.path)
+            loop = asyncio.get_running_loop()
+            await loop.run_in_executor(None, self._note_highlight, gid, turn, on, note["ms"], note["seq"])
+            data.add_note(note)
+            if self.example and find(self.example, gid):
+                loop.run_in_executor(None, scan, self.example)  # its row's count: no scan of the page's reads that folder
+            log.info("%s: turn %d %s", gid, turn, "highlighted" if on else "no longer highlighted")
+            return turn, on
+
+    def _note_highlight(self, gid: str, turn: int, on: bool, ms: int, seq: int) -> None:
+        """Into every file of the game: a starred one is in two folders, and one being compressed there twice. In a
+        worker thread."""
+        end = time.monotonic() + NOTE_FOR_S
+        while True:
+            files = [p for f in self._folders for s in SUFFIXES if (p := f / f"{gid}{s}").is_file()]
+            if not files:
+                raise FileNotFoundError(f"no recording {gid}")
+            noted = 0
+            try:
+                for path in files:
+                    try:
+                        note_highlight(path, turn, on, ms, seq)
+                        noted += 1
+                    except (gzip.BadGzipFile, EOFError, zlib.error) as e:  # a copy that can't be watched either
+                        log.warning("no highlight in %s: %s", path, e)
+                if not noted:
+                    raise ValueError(f"every file of {gid} is damaged")
+                return
+            except OSError as e:  # in use, or compressed since it was looked for
+                if time.monotonic() > end:
+                    raise
+                log.info("highlight in %s: %s, once more", gid, e)
+            time.sleep(LOCKED_RETRY_S)
 
     def _set_current(self, game_id: str, data: ReplayData) -> None:
         self.current, self.current_id = data, game_id

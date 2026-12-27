@@ -51,7 +51,7 @@
   "options.key.usedByGame": "{0}已被游戏使用",
   "options.key.refused": "无法使用{0}",
   "options.key.tip.title": "标记高光时刻",
-  "options.key.tip.body": "在酒馆战棋对局中长按该键，即可将当前回合标记为高光时刻。这场对局会带着高光时刻存入“已保存”。在同一回合再次长按，即可取消标记。\n右键点击按键可解除绑定。",
+  "options.key.tip.body": "在酒馆战棋对局或录像中长按该键，即可将当前回合标记为高光时刻。这场对局会带着高光时刻存入“已保存”。在同一回合再次长按，即可取消标记。\n右键点击按键可解除绑定。",
   "options.openFolder": "打开文件夹",
   "options.changeFolder": "更改文件夹",
   "options.done": "@GLOBAL_DONE",

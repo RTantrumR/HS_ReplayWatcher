@@ -14,7 +14,7 @@ namespace HsPuzzleBridge
     /// within <see cref="SnapPx"/>, and inside a fight's span to the fight's start (its end only right at the
     /// span's end); a click goes there (an event, or any other moment).
     ///
-    /// A turn the player highlighted while playing has a gold line over it with the game's star on it: hovered, it says so,
+    /// A turn the player highlighted has a gold line over it with the game's star on it: hovered, it says so,
     /// a click goes to the turn's start. In such a game two more buttons, there on the shrunk bar too, go to the previous
     /// and the next highlight.
     ///

@@ -51,7 +51,7 @@
   "options.key.usedByGame": "{0} is used by the game",
   "options.key.refused": "{0} can't be used",
   "options.key.tip.title": "Highlight a turn",
-  "options.key.tip.body": "Hold the key during a Battlegrounds game to highlight the turn. The game then goes to Saved with your highlight. Hold it again in the same turn to take the highlight back.\nRight click a key to unbind it.",
+  "options.key.tip.body": "Hold the key during a Battlegrounds game or a replay to highlight the turn. The game then goes to Saved with your highlight. Hold it again in the same turn to take the highlight back.\nRight click a key to unbind it.",
   "options.openFolder": "Open folder",
   "options.changeFolder": "Change folder",
   "options.done": "@GLOBAL_DONE",

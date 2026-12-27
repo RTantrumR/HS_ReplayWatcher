@@ -51,7 +51,7 @@
   "options.key.usedByGame": "{0} è usato dal gioco",
   "options.key.refused": "{0} non può essere usato",
   "options.key.tip.title": "Evidenzia un turno",
-  "options.key.tip.body": "Tieni premuto il tasto durante una partita di Battaglia per evidenziare il turno. La partita va poi in \"Salvati\" con il turno evidenziato. Tienilo di nuovo premuto nello stesso turno per annullare.\nClicca col pulsante destro su un tasto per rimuovere l'assegnazione.",
+  "options.key.tip.body": "Tieni premuto il tasto durante una partita di Battaglia o un replay per evidenziare il turno. La partita va poi in \"Salvati\" con il turno evidenziato. Tienilo di nuovo premuto nello stesso turno per annullare.\nClicca col pulsante destro su un tasto per rimuovere l'assegnazione.",
   "options.openFolder": "Apri cartella",
   "options.changeFolder": "Cambia cartella",
   "options.done": "@GLOBAL_DONE",

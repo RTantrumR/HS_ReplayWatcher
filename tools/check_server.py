@@ -13,6 +13,7 @@ import argparse
 import gzip
 import msvcrt
 import os
+import re
 import select
 import shutil
 import socket
@@ -26,9 +27,11 @@ from pathlib import Path
 
 sys.path.insert(0, str(Path(__file__).resolve().parents[1]))
 
-from hsserver import recording  # noqa: E402
+from hsserver import catalog, recording  # noqa: E402
+from hsserver.importer import import_file  # noqa: E402
 from hsserver.packets import FrameReader, frame  # noqa: E402
 from hsserver.recording import game_id  # noqa: E402
+from hsserver.share import share  # noqa: E402
 
 GET_GAME_STATE, GAME_SETUP, ENTITY_CHOICES, POWER_HISTORY = 1, 16, 17, 19
 SPECTATOR_HANDSHAKE, PING, PONG, HANDSHAKE = 22, 115, 116, 168
@@ -46,8 +49,8 @@ class Server:
     python = sys.executable
     code = Path(__file__).resolve().parents[1]
 
-    def __init__(self, folder: Path):
-        self.folder = folder
+    def __init__(self, folder: Path, *more: str):
+        self.folder, self.more = folder, more  # more: further arguments
         self.port, self.control = free_port(socket.SOCK_STREAM), free_port(socket.SOCK_DGRAM)
         self.log = ""
 
@@ -55,7 +58,7 @@ class Server:
         self.log_file = tempfile.TemporaryFile("w+", encoding="utf-8", errors="replace")
         self.process = subprocess.Popen(
             [self.python, "-B", str(self.code / "tools" / "replay_server.py"), "--recordings", str(self.folder),
-             "--port", str(self.port), "--control-port", str(self.control), "--parent-pid", str(os.getpid())],
+             "--port", str(self.port), "--control-port", str(self.control), "--parent-pid", str(os.getpid()), *self.more],
             cwd=self.code, stdout=subprocess.DEVNULL, stderr=self.log_file, creationflags=subprocess.CREATE_NO_WINDOW)
         self.udp = socket.socket(socket.AF_INET, socket.SOCK_DGRAM)
         self.udp.settimeout(1.0)
@@ -289,6 +292,151 @@ def check_strangers(rec: Path, tmp: Path) -> list[str]:
                 problems.append(f"with other connections open: {answer!r}")
         for sock in [*strangers, client.sock]:
             sock.close()
+    return problems
+
+
+def check_highlight(rec: Path, tmp: Path) -> list[str]:
+    """A turn highlighted while watching: in every file of the game at once, taken back by the second press."""
+    from hsserver.replay import ReplayData
+    data = ReplayData(recording.load(rec))
+    text = gzip.decompress(rec.read_bytes()) if rec.name.endswith(".gz") else rec.read_bytes()
+    text = b"".join(x for x in text.splitlines(keepends=True) if b"highlight" not in x[:200])  # without any of its own
+    gid = game_id(rec)
+    names = ("Recent", "Saved", "Imported", "Fallback", "Example")
+    recent, saved, imported, fallback, example = folders = [tmp / name for name in names]
+    options = [str(x) for pair in zip(("--saved", "--logs", "--fallback", "--example"), folders[1:]) for x in pair]
+    played = catalog._played(gid)
+    problems = []
+
+    def expect(what: str, got, want) -> None:
+        if got != want:
+            problems.append(f"{what}: {got!r}, not {want!r}")
+
+    def put(*where: Path, plain: bool = False, end: bytes = b"") -> None:
+        for folder in folders:
+            shutil.rmtree(folder, ignore_errors=True)
+            folder.mkdir()
+        for folder in where:
+            path = folder / f"{gid}.jsonl{'' if plain else '.gz'}"
+            path.write_bytes(text + end if plain else gzip.compress(text))
+            os.utime(path, (played, played))
+
+    def files() -> dict[str, list[int]]:
+        """The turns highlighted in each file, which must be as it was apart from that."""
+        out = {}
+        for path in sorted(p for f in folders for p in f.iterdir() if not p.name.startswith(".")):
+            was = path.stat()
+            game = recording.load(path)
+            out[path.relative_to(tmp).as_posix().replace(gid, "")] = list(recording.highlights(game))
+            if was.st_mtime != played:
+                problems.append(f"{path.name}: another write time")
+            if [(p.seq, p.ms, p.body) for p in game.packets] != [(p.seq, p.ms, p.body) for p in data.rec.packets]:
+                problems.append(f"{path.name}: other packets")
+        return out
+
+    def press(s: Server, turn: str = "") -> tuple[str, list[int]]:
+        """The answer's turn and state (or error), and the turns the bar shows from it."""
+        s.udp.settimeout(12)
+        answer = s.ask(f"highlight {turn}".strip())
+        head = dict(x.split("=", 1) for x in answer.split(";") if "=" in x)
+        if head.get("id", gid) != gid:
+            problems.append(f"the answer is of another game: {answer!r}")
+        marks = [int(x.split(":")[0]) for x in head.get("highlights", "").split(",") if x]
+        return f"{head.get('highlight')} {head.get('on', head.get('error'))}", marks
+
+    def bar(s: Server) -> list[int]:
+        found = re.search(r";highlights=([^;]*);", s.ask("points 0"))
+        return [int(x.split(":")[0]) for x in found[1].split(",")] if found else []
+
+    def bar_of(path: Path) -> list[int]:
+        return list(ReplayData(recording.load(path)).highlights)
+
+    def joined(s: Server) -> Client:
+        s.watch(gid)
+        client = Client(s)
+        client.first(ENTITY_CHOICES)
+        s.ask("pastpick")
+        return client
+
+    put(recent, saved)
+    with Server(recent, *options) as s:
+        expect("the row before", [g.highlights for g in catalog.scan(recent)], [0])
+        client = joined(s)
+        expect("a turn", press(s, "5"), ("5 1", [5]))
+        expect("another", press(s, "2"), ("2 1", [2, 5]))
+        expect("the bar's page", bar(s), [2, 5])
+        expect("a recent game with a star", files(), {"Recent/.jsonl.gz": [2, 5], "Saved/.jsonl.gz": [2, 5]})
+        expect("the row after", [g.highlights for g in catalog.scan(recent)], [2])
+        sent, there = tmp / "sent.jsonl.gz", tmp / "a friend's"
+        there.mkdir()
+        share(recent / f"{gid}.jsonl.gz", sent)
+        for what, path in (("shared", sent), ("sent as it is", recent / f"{gid}.jsonl.gz")):
+            result = import_file(path, there, [])[0]
+            got = there / f"{result.get('id')}.jsonl.gz"
+            expect(f"{what}, at the friend's", result["result"] == "imported" and bar_of(got), [2, 5])
+            got.unlink(missing_ok=True)
+        expect("the first again", press(s, "5"), ("5 0", [2]))
+        expect("the other again", press(s, "2"), ("2 0", []))
+        expect("the bar's page then", bar(s), [])
+        expect("the files then", files(), {"Recent/.jsonl.gz": [], "Saved/.jsonl.gz": []})
+        expect("a turn after the last one", press(s, "77"), (f"{data.turns[-1]} 1", [data.turns[-1]]))
+        press(s, "77")
+
+        # On its way somewhere: the turn it goes to, and its moment; a fight's last moments are the fight's turn's.
+        k = len(data.combats) // 2
+        shop, fight = data.combat_resume[k].point, data.combats[k][0]
+        turn = data.turn_at(fight)
+        s.ask(f"time {shop:.0f} 1")
+        expect("right after a jump to a shop", press(s), (f"{turn + 1} 1", [turn + 1]))
+        when = recording.highlights(recording.load(recent / f"{gid}.jsonl.gz"))[turn + 1] - data.t0
+        if not shop - 1 <= when <= shop + 1500:
+            problems.append(f"the moment: {when:.0f} ms, not just after {shop:.0f}")
+        time.sleep(0.5)
+        s.ask(f"time {fight:.0f} 0")
+        s.ask("speed 4")
+        time.sleep(14)
+        if "combat playing" not in (now := s.ask("status")):
+            problems.append(f"no fight is on: {now!r}")
+        expect("the end of a fight", press(s), (f"{turn} 1", [turn, turn + 1]))
+
+        # In use for long, then for a moment; then gone.
+        client.sock.close()
+        path = recent / f"{gid}.jsonl.gz"
+        with open(path, "rb"):
+            expect("a file in use", press(s, "1"), ("1 failed", []))
+        expect("the bar's page after it", bar(s), [turn, turn + 1])
+        reader = open(path, "rb")
+        threading.Timer(1.0, reader.close).start()
+        expect("a file in use for a second", press(s, "1"), ("1 1", [1, turn, turn + 1]))
+        expect("the end screen, without a connection", press(s)[0], f"{data.turns[-1]} 1")
+        path.unlink()
+        expect("one copy left", press(s, "1")[0], "1 0")
+        (saved / path.name).unlink()
+        expect("none left", press(s, "1")[0], "1 missing")
+        expect("left behind", files(), {})
+
+    # Watched again, by a server that has it from the file; every folder; a line cut short; a damaged copy.
+    end = b'{"seq":99999,"ms":99999999,"kind":"packet","dir":"S2C","ty'
+    for what, where, plain, cut in (("not compressed", (recent,), True, b""), ("cut short", (recent,), True, end), ("imported", (imported,), False, b""),
+                                    ("in the fallback folder", (fallback,), False, b""), ("the example", (example,), False, b"")):
+        put(*where, plain=plain, end=cut)
+        for turns, answer in (([3], "3 1"), ([], "3 0"), ([3], "3 1")):
+            with Server(recent, *options) as s:
+                s.watch(gid)
+                expect(f"{what}: press", press(s, "3"), (answer, turns))
+                expect(f"{what}: file", files(), {f"{where[0].name}/.jsonl{'' if plain else '.gz'}": turns})
+                if where == (example,):
+                    time.sleep(5)
+                    expect("the example's row", (example / catalog.ROWS_NAME).read_text(encoding="utf-8").rpartition("|")[2], str(len(turns)))
+    put(recent, saved)
+    broken = saved / f"{gid}.jsonl.gz"
+    broken.write_bytes(broken.read_bytes()[:5000])
+    with Server(recent, *options) as s:
+        s.watch(gid)
+        expect("beside a damaged copy", press(s, "3"), ("3 1", [3]))
+        expect("the damaged copy", broken.stat().st_size, 5000)
+    if left := [p.name for f in folders for p in f.iterdir() if p.name.endswith(".tmp")]:
+        problems.append(f"left behind: {left}")
     return problems
 
 

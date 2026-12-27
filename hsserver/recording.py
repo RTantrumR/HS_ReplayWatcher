@@ -22,6 +22,7 @@ log = logging.getLogger("recording")
 SUFFIXES = (".jsonl.gz", ".jsonl")
 # The player highlighted a turn, or took it back (plugin HighlightNote.cs).
 HIGHLIGHT_NOTE = re.compile(r"(un)?highlight ([1-9][0-9]?)")
+NOTE_LINE = re.compile(rb'"kind":"note","text":"((?:un)?highlight [0-9]+)"}')
 
 
 @dataclass
@@ -123,9 +124,10 @@ def load(path: str | Path) -> Recording:
 
 
 def highlights(rec: Recording) -> dict[int, int]:
-    """The turns the player highlighted while playing: turn -> when (the note's ms), in turn order. A turn taken back
-    is gone; one highlighted again counts from then. The turn is the plugin's: at the moment of a note in a fight the
-    server's packets are already on the next turn."""
+    """The turns the player highlighted: turn -> when (the note's ms), in turn order. A turn taken back is gone; one
+    highlighted again counts from then: the last note of a turn in the file counts, whatever its ms, as one made while
+    watching the replay stands at the file's end with the moment that was watched (see note_highlight). The turn is the
+    plugin's: at the moment of a note in a fight the server's packets are already on the next turn."""
     out: dict[int, int] = {}
     for note in rec.notes:
         m = HIGHLIGHT_NOTE.fullmatch(str(note.get("text")))
@@ -134,6 +136,34 @@ def highlights(rec: Recording) -> dict[int, int]:
         elif m:
             out[int(m[2])] = note["ms"]
     return dict(sorted(out.items()))
+
+
+def note_highlight(path: Path, turn: int, on: bool, ms: int, seq: int) -> None:
+    """Note a highlight made while watching the replay (or its taking back) at the end of a recording, as the plugin does
+    in the match; a file that says so already is left as it is. The file is replaced whole, so nothing that cuts this short
+    or reads the file meanwhile finds half a note, and keeps its write time: when the game was played (see compress)."""
+    packed = path.name.endswith(".gz")
+    st = path.stat()
+    data = path.read_bytes()
+    text = gzip.decompress(data) if packed else data
+    rec = Recording(path)
+    for m in NOTE_LINE.finditer(text):
+        rec.notes.append({"text": m[1].decode(), "ms": 0})
+    if (turn in highlights(rec)) == on:
+        return
+    note = {"seq": seq, "ms": ms, "kind": "note", "text": f"{'' if on else 'un'}highlight {turn}"}
+    # A crash can have cut the last line short: the note starts a line of its own.
+    line = (b"" if text.endswith(b"\n") else b"\n") + json.dumps(note, separators=(",", ":")).encode() + b"\n"
+    tmp = path.with_name(path.name + ".note.tmp")
+    try:
+        with open(tmp, "wb") as fh:
+            fh.write(data + (gzip.compress(line) if packed else line))  # a gzip file may be of several parts
+            fh.flush()
+            os.fsync(fh.fileno())
+        os.utime(tmp, ns=(st.st_atime_ns, st.st_mtime_ns))
+        os.replace(tmp, path)
+    finally:
+        tmp.unlink(missing_ok=True)
 
 
 def compress(path: str | Path) -> Path:
@@ -154,6 +184,9 @@ def compress(path: str | Path) -> Path:
         if fh.read() != data:
             tmp.unlink(missing_ok=True)
             raise OSError(f"compressed copy of {path.name} doesn't match")
+    if path.stat().st_size != len(data):
+        tmp.unlink(missing_ok=True)
+        raise OSError(f"{path.name} has just been written to")  # a highlight, from the replay
     os.utime(tmp, ns=(st.st_atime_ns, st.st_mtime_ns))
     os.replace(tmp, out)
     path.unlink()

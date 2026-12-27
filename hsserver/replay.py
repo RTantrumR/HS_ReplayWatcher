@@ -23,6 +23,9 @@ the first prompt after each combat. A UDP control port (fed by the plugin's keys
     "pastpick"           the client has left the hero screen: jumps are allowed from now on
     "points <start>"     a page of the replay points with their labels, for the plugin's panel (see points_page)
     "status"             no change
+    "highlight [<turn>]" highlights the turn, or takes that back; without a turn (or 0) the one the replay is at (the
+                         client is on its way there: a jump). "highlight=<turn>;on=<0|1>;id=<id>;highlights=<as in points>;",
+                         or, when the recording couldn't take it, "highlight=<turn>;error=<missing|failed>;"
 Library commands (hsserver/library.py), answered with or without a game connected:
     "catalog <start>"    a page of the replayable games (see Library.catalog_page)
     "load <id>"          make game <id> the one the next connection replays; built in the background
@@ -52,7 +55,7 @@ from .labels import label_points
 from .packets import FrameReader, decode_raw, encode_varint_fields, frame, packet_name
 from .proto import decode, encode
 from .combatblocks import split as split_combat_blocks
-from .recording import Recording, highlights
+from .recording import Recording, game_id, highlights
 
 if TYPE_CHECKING:
     from .library import Library
@@ -308,14 +311,31 @@ class ReplayData:
         self.end = max([float(self.plan[-1][0]) if self.plan else 0.0] + self.point_times[-1:])
         # Never rewind before the hero pick has resolved: the hero screen can't be reopened.
         self.rewind_floor = self.action_ends[0] if self.action_ends else 0.0
-        # The turns the player highlighted -> when; only those the timeline has.
-        turns = {p.turn for p in self.points}
-        self.highlights = {turn: ms - t0 for turn, ms in highlights(rec).items() if turn in turns}
+        # The turns that can be highlighted, and the highlighted ones -> when: only those the timeline has.
+        self.t0 = t0
+        self.turns = sorted({p.turn for p in self.points if p.turn > 0})
+        self.highlights = self._read_highlights()
         self.back_landing = self._back_landings()
         log.info("%d actions, %d combats -> %d replay points", len(self.actions), len(self.combats), len(self.points))
         t = time.perf_counter()
         self.labels = label_points(self)
         log.info("labelled the replay points in %.1f s", time.perf_counter() - t)
+
+    def _read_highlights(self) -> dict[int, int]:
+        return {turn: ms - self.t0 for turn, ms in highlights(self.rec).items() if turn in self.turns}
+
+    def highlight_note(self, turn: int, on: bool, ms: float) -> dict:
+        """The recorder's note for a highlight made while watching, at ms of the replay (see recording.note_highlight)."""
+        seq = 1 + max([p.seq for p in self.rec.packets[-1:]] + [n.get("seq", 0) for n in self.rec.notes])
+        return {"seq": seq, "ms": max(0, round(self.t0 + ms)), "kind": "note", "text": f"{'' if on else 'un'}highlight {turn}"}
+
+    def add_note(self, note: dict) -> None:
+        self.rec.notes.append(note)
+        self.highlights = self._read_highlights()
+
+    def highlights_field(self) -> str:
+        """<turn>:<ms>,... for the plugin's bar."""
+        return ",".join(f"{turn}:{ms:.0f}" for turn, ms in self.highlights.items())
 
     def _block_notes(self) -> list[tuple[float, int, int]]:
         """The recorder's block notes: (ms since the handshake, block type, source entity id), in time order."""
@@ -416,7 +436,7 @@ class ReplayData:
         (back_landing). end is the timeline's length; each combat spans from its
         start to its "combat end" point (where the player was back in the shop), as the timeline shows it; each gap
         from the last packet before a drop to where its reconnect landed. highlights (left out when there are none):
-        the turns the player highlighted, and when.
+        the turns the player highlighted, and the moment.
         """
         start = max(0, start)
         kinds = {"action": "a", "combat start": "cs", "combat block": "cb", "combat end": "ce", "reconnect": "rc"}
@@ -429,7 +449,7 @@ class ReplayData:
         if self.open_combat is not None:  # the game's last combat runs to the timeline's end
             combats += ("," if combats else "") + f"{self.open_combat:.0f}-{self.end:.0f}"
         gaps = ",".join(f"{g.start:.0f}-{g.land:.0f}" for g in self.gaps)
-        marks = ",".join(f"{turn}:{ms:.0f}" for turn, ms in self.highlights.items())
+        marks = self.highlights_field()
         return (f"points={start};total={len(self.points)};end={self.end:.0f};combats={combats};gaps={gaps};"
                 + (f"highlights={marks};" if marks else "") + "\n".join(lines))
 
@@ -982,6 +1002,15 @@ class ReplaySession:
             return min(r.point, r.end + self._held_animated_ms)
         return self.vt
 
+    def watched(self) -> tuple[int, float]:
+        """The turn the replay is at, and the moment. A fight the client is showing is its own turn to the end, though the
+        "combat end" point there is the next turn's; a jump that is about to be sent counts as made."""
+        self._advance()
+        if self._jump is None and self.waiting_for_combat and self._held_combat is not None:
+            return self.data.turn_at(self.data.combats[self._held_combat][0]), self.shown()
+        last = bisect_right(self.data.point_times, self.vt) - 1
+        return self.points[max(0, last)].turn if self.points else 0, min(self.vt, self.data.end)
+
     def state_prefix(self) -> str:
         """Machine-readable head of every control reply, parsed by the plugin: ... live=1 when the command just
         handled plays packets out live (a burst follows this reply; the plugin races through it); pend=<ms> is the
@@ -1251,6 +1280,9 @@ class ControlProtocol(asyncio.DatagramProtocol):
                     "control %r -> %s", raw, reply if len(reply) < 120 else f"{len(reply)} bytes")
             self.transport.sendto(reply.encode("utf-8"), addr)
             return
+        if name == "highlight":
+            asyncio.ensure_future(self._highlight(arg, addr))
+            return
         cmd = raw.lower()
         sessions = self.sessions
         if not sessions:
@@ -1260,6 +1292,22 @@ class ControlProtocol(asyncio.DatagramProtocol):
             # speed/vt let the plugin match client animations and its timer clock to the replay position.
             reply = sessions[0].state_prefix() + " / ".join(texts)
         log.info("control %r -> %s", cmd, reply)
+        self.transport.sendto(reply.encode("utf-8"), addr)
+
+    async def _highlight(self, arg: str, addr) -> None:
+        """"highlight [<turn>]", answered once the recording has it. The client leaves the connection at the game's end: on
+        the end screen it is the library's game, at its last moment."""
+        session = next(iter(self.sessions), None)
+        game = session.data if session else self.library.current
+        turn = self._page_start(arg)
+        try:
+            at, ms = session.watched() if session else (game.turns[-1], game.end)
+            turn = turn or at
+            turn, on = await self.library.toggle_highlight(game, turn, ms)
+            reply = f"highlight={turn};on={int(on)};id={game_id(game.rec.path)};highlights={game.highlights_field()};"
+        except Exception as e:  # noqa: BLE001 - whatever is wrong with the file, the player hears of it and watches on
+            log.warning("highlight: %s: %s", type(e).__name__, e)
+            reply = f"highlight={turn};error={'missing' if isinstance(e, FileNotFoundError) else 'failed'};"
         self.transport.sendto(reply.encode("utf-8"), addr)
 
 

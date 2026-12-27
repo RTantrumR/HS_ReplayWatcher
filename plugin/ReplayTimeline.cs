@@ -48,7 +48,7 @@ namespace HsPuzzleBridge
         public static readonly List<Vector2> Combats = new List<Vector2>();
         /// <summary>Each drop: from the recorded client's last packet to where its reconnect landed.</summary>
         public static readonly List<Vector2> Gaps = new List<Vector2>();
-        /// <summary>The turns the player highlighted while playing (<see cref="HighlightNote"/>), in turn order; the server
+        /// <summary>The turns the player highlighted (<see cref="HighlightNote"/>), in turn order; the server
         /// names only turns that have events.</summary>
         public static readonly List<int> Highlights = new List<int>();
         /// <summary>Bumped whenever the points, length or combats change (the bar rebuilds its marks).</summary>
@@ -207,6 +207,52 @@ namespace HsPuzzleBridge
             if (turn > 0) SeekPoint(TurnStart(turn));
         }
 
+        private const float HighlightAnswerSeconds = 12f; // the server tries a recording in use for 8 s
+        private static float _highlightAskedAt = -1f; // -1: no answer to wait for
+
+        /// <summary>The highlight key was held (<see cref="HighlightNote"/>): the server writes the turn (HighlightNote.Moving:
+        /// the one the replay is on its way to) into the recording, or takes it back, and answers with what became of it.
+        /// </summary>
+        public static void ToggleHighlight(int turn)
+        {
+            _highlightAskedAt = Time.unscaledTime;
+            ReplayControl.SendSilent(turn == HighlightNote.Moving ? "highlight" : "highlight " + turn.ToString(CultureInfo.InvariantCulture));
+        }
+
+        /// <summary>"highlight=&lt;turn&gt;;on=&lt;0|1&gt;;id=&lt;game&gt;;highlights=&lt;turn&gt;:&lt;ms&gt;,...;", or
+        /// "highlight=&lt;turn&gt;;error=&lt;missing|failed&gt;;" if the recording couldn't take it.</summary>
+        public static void OnHighlightReply(string reply)
+        {
+            _highlightAskedAt = -1f;
+            var head = Fields(reply, out _);
+            if (!head.TryGetValue("highlights", out string highlights))
+            {
+                head.TryGetValue("error", out string error);
+                HighlightFailed(error == "missing" ? "share.missing" : "alert.cantChange", reply);
+                return;
+            }
+            int turn = Int(head, "highlight");
+            bool on = Int(head, "on") == 1;
+            Plugin.Log.LogInfo($"Highlight: turn {turn} of the replay " + (on ? "marked" : "taken back"));
+            if (Active) ReadHighlights(highlights); // not on the end screen, where the bar has gone
+            Version++;
+            if (on && head.TryGetValue("id", out string id)) ReplayLibrary.SetHighlightsSaved(id, false);
+            HighlightNote.Tell(turn, on);
+        }
+
+        private static void HighlightFailed(string key, string why)
+        {
+            Plugin.Log.LogWarning("Highlight: the recording didn't take it: " + why);
+            UIStatus.Get()?.AddError(Strings.T(key));
+        }
+
+        private static void ReadHighlights(string marks)
+        {
+            Highlights.Clear();
+            foreach (string mark in marks.Split(new[] { ',' }, StringSplitOptions.RemoveEmptyEntries))
+                Highlights.Add(int.Parse(mark.Split(':')[0], CultureInfo.InvariantCulture));
+        }
+
         /// <summary>A turn's first event, -1 if it has none.</summary>
         public static int TurnStart(int turn) => Array.FindIndex(Points, p => p != null && p.Turn == turn);
 
@@ -283,12 +329,7 @@ namespace HsPuzzleBridge
                                                     float.Parse(se[1], CultureInfo.InvariantCulture)));
                     }
                 }
-                if (head.TryGetValue("highlights", out string highlights))
-                {
-                    Highlights.Clear();
-                    foreach (string mark in highlights.Split(new[] { ',' }, StringSplitOptions.RemoveEmptyEntries))
-                        Highlights.Add(int.Parse(mark.Split(':')[0], CultureInfo.InvariantCulture));
-                }
+                if (head.TryGetValue("highlights", out string highlights)) ReadHighlights(highlights);
                 int next = start;
                 foreach (string line in rest.Split('\n'))
                 {
@@ -343,6 +384,11 @@ namespace HsPuzzleBridge
             if (ReplaysUi.PageShown && !ReplaySpeed.InLocalGame && KeyRules.Pressed(Plugin.PanelToggleKey.Value))
                 TogglePreview(ReplayLibrary.Entries.Count > 0 ? ReplayLibrary.Entries[0].Id : null);
             UpdatePreview();
+            if (_highlightAskedAt >= 0f && Time.unscaledTime - _highlightAskedAt > HighlightAnswerSeconds)
+            {
+                _highlightAskedAt = -1f;
+                HighlightFailed("alert.cantChange", "no answer from the server");
+            }
             if (!Active)
             {
                 if (Points != null) Clear();

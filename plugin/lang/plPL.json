@@ -51,7 +51,7 @@
   "options.key.usedByGame": "Klawisz {0} jest używany przez grę",
   "options.key.refused": "Nie można użyć klawisza {0}",
   "options.key.tip.title": "Wyróżnij turę",
-  "options.key.tip.body": "Przytrzymaj klawisz podczas gry w Ustawce, by wyróżnić turę. Gra z wyróżnioną turą trafi wtedy na listę „Zapisane”. Przytrzymaj go ponownie w tej samej turze, by cofnąć wyróżnienie.\nKliknij klawisz prawym przyciskiem, aby usunąć przypisanie.",
+  "options.key.tip.body": "Przytrzymaj klawisz podczas gry w Ustawce lub oglądania powtórki, by wyróżnić turę. Gra z wyróżnioną turą trafi wtedy na listę „Zapisane”. Przytrzymaj go ponownie w tej samej turze, by cofnąć wyróżnienie.\nKliknij klawisz prawym przyciskiem, aby usunąć przypisanie.",
   "options.openFolder": "Otwórz folder",
   "options.changeFolder": "Zmień folder",
   "options.done": "@GLOBAL_DONE",

@@ -51,7 +51,7 @@
   "options.key.usedByGame": "{0}已由遊戲使用",
   "options.key.refused": "無法使用{0}",
   "options.key.tip.title": "標記精彩時刻",
-  "options.key.tip.body": "在英雄戰場賽局中長按按鍵，即可將目前回合標記為精彩時刻。這場賽局會連同精彩時刻存入「已儲存」。在同一回合再次長按，即可取消標記。\n右鍵點擊按鍵可解除綁定。",
+  "options.key.tip.body": "在英雄戰場賽局或重播中長按按鍵，即可將目前回合標記為精彩時刻。這場賽局會連同精彩時刻存入「已儲存」。在同一回合再次長按，即可取消標記。\n右鍵點擊按鍵可解除綁定。",
   "options.openFolder": "開啟資料夾",
   "options.changeFolder": "變更資料夾",
   "options.done": "@GLOBAL_DONE",

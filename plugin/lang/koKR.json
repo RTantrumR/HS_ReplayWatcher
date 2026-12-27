@@ -51,7 +51,7 @@
   "options.key.usedByGame": "{0} 키는 게임에서 사용 중입니다",
   "options.key.refused": "{0} 키는 사용할 수 없습니다",
   "options.key.tip.title": "턴 하이라이트",
-  "options.key.tip.body": "전장 게임 중에 키를 길게 누르면 해당 턴이 하이라이트로 표시됩니다. 그러면 게임이 하이라이트와 함께 '저장됨'에 보관됩니다. 같은 턴에 다시 길게 누르면 하이라이트가 해제됩니다.\n키를 마우스 오른쪽 버튼으로 클릭하면 지정이 해제됩니다.",
+  "options.key.tip.body": "전장 게임이나 리플레이 중에 키를 길게 누르면 해당 턴이 하이라이트로 표시됩니다. 그러면 게임이 하이라이트와 함께 '저장됨'에 보관됩니다. 같은 턴에 다시 길게 누르면 하이라이트가 해제됩니다.\n키를 마우스 오른쪽 버튼으로 클릭하면 지정이 해제됩니다.",
   "options.openFolder": "폴더 열기",
   "options.changeFolder": "폴더 변경",
   "options.done": "@GLOBAL_DONE",

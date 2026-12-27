@@ -51,7 +51,7 @@
   "options.key.usedByGame": "El juego ya usa {0}",
   "options.key.refused": "No se puede usar {0}",
   "options.key.tip.title": "Destacar un turno",
-  "options.key.tip.body": "Mantén presionada la tecla durante una partida de Campos de batalla para destacar el turno. La partida pasa entonces a Guardadas con tu destacado. Vuelve a mantenerla presionada en el mismo turno para quitar el destacado.\nHaz clic derecho en una tecla para dejarla sin asignar.",
+  "options.key.tip.body": "Mantén presionada la tecla durante una partida de Campos de batalla o una repetición para destacar el turno. La partida pasa entonces a Guardadas con tu destacado. Vuelve a mantenerla presionada en el mismo turno para quitar el destacado.\nHaz clic derecho en una tecla para dejarla sin asignar.",
   "options.openFolder": "Abrir carpeta",
   "options.changeFolder": "Cambiar carpeta",
   "options.done": "@GLOBAL_DONE",

@@ -495,13 +495,23 @@ namespace HsPuzzleBridge
             }
         }
 
-        public static void SetHighlightsSaved(string id)
+        /// <summary>saved false: a new highlight, made in the replay, counts anew, whatever became of the game before.</summary>
+        public static void SetHighlightsSaved(string id, bool saved = true)
         {
             try
             {
-                if (HighlightsSaved()?.Contains(id) != false) return;
+                var ids = HighlightsSaved();
+                if (ids == null || ids.Contains(id) == saved) return;
                 Directory.CreateDirectory(Plugin.DataDir);
-                File.AppendAllText(Plugin.HighlightsSaved, "\n" + id + "\n"); // a line cut off by a crash spoils only itself
+                if (saved)
+                {
+                    File.AppendAllText(Plugin.HighlightsSaved, "\n" + id + "\n"); // a line cut off by a crash spoils only itself
+                    return;
+                }
+                ids.Remove(id);
+                string tmp = Plugin.HighlightsSaved + ".tmp";
+                File.WriteAllLines(tmp, ids);
+                File.Replace(tmp, Plugin.HighlightsSaved, null);
             }
             catch (Exception e) { Plugin.Log.LogWarning($"Replays: can't note that {id} was saved: {e.Message}"); }
         }

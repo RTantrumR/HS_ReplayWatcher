@@ -19,7 +19,7 @@ namespace HsPuzzleBridge
     /// Commands go to the server's UDP control port; it answers "speed=..;vt=..;step=..;total=..;combat=..;<text>".
     /// speed/vt drive <see cref="ReplaySpeed"/>; the text is shown with UIStatus for user commands only. A silent
     /// "status" is sent when a local game starts and every few seconds so the timer clock stays anchored.
-    /// "points=..." replies (the replay's labelled points) go to <see cref="ReplayTimeline"/>.
+    /// "points=..." replies (the replay's labelled points) and "highlight=..." ones go to <see cref="ReplayTimeline"/>.
     /// Only active during a replay (the client connected to the local server).
     /// </summary>
     internal static class ReplayControl
@@ -145,6 +145,11 @@ namespace HsPuzzleBridge
                 if (reply.StartsWith("points=", StringComparison.Ordinal))
                 {
                     ReplayTimeline.OnPointsPage(reply);
+                    continue;
+                }
+                if (reply.StartsWith("highlight=", StringComparison.Ordinal))
+                {
+                    ReplayTimeline.OnHighlightReply(reply);
                     continue;
                 }
                 if (reply.StartsWith("library=", StringComparison.Ordinal))
