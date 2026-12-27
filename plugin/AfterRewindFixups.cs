@@ -26,6 +26,7 @@ namespace HsPuzzleBridge
     internal static class AfterRewindFixups
     {
         private const float SettleSeconds = 0.3f;
+        private const int ShopEvent = 1; // the mission event that starts the shop phase (TB_BaconShop.HandleMissionEventWithTiming)
 
         private static void Postfix(GameState.ResetGamePhase resetGamePhase)
         {
@@ -96,11 +97,13 @@ namespace HsPuzzleBridge
 
             // The BG script's phase: a reset makes a new TB_BaconShop in the shop phase (m_gamePhase 1), and only a
             // mission event switches it (2 = combat). A jump into a combat brings no such event, so the whole combat
-            // ran as "shop": IsBattlePhase() false, the leaderboard's swords hidden (UpdateSwordsDisplay).
+            // ran as "shop": IsBattlePhase() false, the leaderboard's swords hidden (UpdateSwordsDisplay). The shop's
+            // event (1) comes a second before the fight's flag falls: after it the phase is right already, and no
+            // other event would take the "Combat" off the turn's button again.
             try
             {
                 var bacon = gs.GetGameEntity() as TB_BaconShop;
-                if (bacon != null && BgPhase.InCombat(gs.GetGameEntity()) && !bacon.IsBattlePhase())
+                if (bacon != null && BgPhase.InCombat(bacon) && bacon.GetTag(GAME_TAG.MISSION_EVENT) != ShopEvent && !bacon.IsBattlePhase())
                 {
                     Traverse.Create(bacon).Field("m_gamePhase").SetValue(2);
                     Plugin.Log.LogInfo("After rewind: in a combat, the BG phase set to combat");
