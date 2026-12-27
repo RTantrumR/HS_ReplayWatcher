@@ -102,7 +102,7 @@ namespace HsPuzzleBridge
                 int combatPhase = BgPhase.InCombat() ? 1 : 0;
                 // Not while a jump's drain races the old queue through or a reset rebuilds: that ends the old fight,
                 // not the one the server holds now.
-                bool combatDone = _lastCombatPhase == 1 && combatPhase == 0 && !SeekDrain.Draining && !ReplaySpeed.Rewinding;
+                bool combatDone = _lastCombatPhase == 1 && combatPhase == 0 && !SeekDrain.Draining && !ReplaySpeed.Rebuilding;
                 _lastCombatPhase = combatPhase;
 
                 // Once the hero screen is gone and the game runs, the server may jump by snapshot.

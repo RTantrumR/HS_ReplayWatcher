@@ -139,7 +139,7 @@ namespace HsPuzzleBridge
         public static void OnCombatBlockStart(Network.HistBlockStart start)
         {
             // A jump's drain races the old queue through, and a reset rebuilds: neither is the fight being shown.
-            if (start == null || SeekDrain.Draining || (Rewinding && !_resetComplete)) return;
+            if (start == null || SeekDrain.Draining || Rebuilding) return;
             if (!IsVisibleBlock(start)) return;
             // The server follows the fight by these (its position, the bar, the next walk).
             ReplayControl.SendSilent($"blockat {(int)start.BlockType} {(start.Entities?.Count > 0 ? start.Entities[0] : 0)}");
@@ -256,6 +256,9 @@ namespace HsPuzzleBridge
         /// <summary>A snapshot's reset is playing: from the ResetGameSpellController's RESETING (the wipe starts)
         /// until its cover screen has been taken away after RESET_COMPLETE. Played at RewindTimeScale.</summary>
         public static bool Rewinding { get; private set; }
+        /// <summary>The reset is still building the board. After it, under the cover, the new timeline already plays: a
+        /// fight jumped into at its last moment ends there.</summary>
+        public static bool Rebuilding => Rewinding && !_resetComplete;
         public const float RewindTimeScale = 3f;
         private static bool _resetComplete;
         private static float _resetStartedAt, _resetCompleteAt;
