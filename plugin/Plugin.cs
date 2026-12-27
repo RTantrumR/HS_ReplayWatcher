@@ -8,7 +8,7 @@ using UnityEngine;
 
 namespace HsPuzzleBridge
 {
-    [BepInPlugin("com.tantrumua.replaywatcher", "HS Replay Watcher", "0.31.0")]
+    [BepInPlugin("com.tantrumua.replaywatcher", "HS Replay Watcher", "0.32.0")]
     public class Plugin : BaseUnityPlugin
     {
         internal static Plugin Instance;
