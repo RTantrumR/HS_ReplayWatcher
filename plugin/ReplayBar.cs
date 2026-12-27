@@ -14,6 +14,10 @@ namespace HsPuzzleBridge
     /// within <see cref="SnapPx"/>, and inside a fight's span to the fight's start (its end only right at the
     /// span's end); a click goes there (an event, or any other moment).
     ///
+    /// A turn the player highlighted while playing has a gold line over it with the game's star on it: hovered, it says so,
+    /// a click goes to the turn's start. In such a game two more buttons, there on the shrunk bar too, go to the previous
+    /// and the next highlight.
+    ///
     /// Built from the bottom bar's art (BnetBar, there in every scene): its atlas (the friends / menu buttons'
     /// texture, Chat_v2) gives the stone panel, the chat input's recessed field as the track, the pill buttons
     /// and the gold pip; the atlas has no
@@ -38,6 +42,7 @@ namespace HsPuzzleBridge
         private const float ButtonW = 46f, ButtonH = 34f, ButtonGap = 4f, Pad = 12f;
         private const float TimeW = 58f, SpeedW = 50f, ToggleW = 34f, GripW = 14f, BugW = 38f;
         private const float GrooveH = 16f, FillH = 6f, PipH = 34f, CombatH = 10f;
+        private const float StarW = 18f, StarY = 9f; // a highlighted turn's star: its size, its middle from the bar's top
         private const float CombatEndPx = 3f, TrackHitH = 30f;
 
         public static bool Visible = true;
@@ -50,11 +55,13 @@ namespace HsPuzzleBridge
         private static readonly RectInt FillPx = new RectInt(286, 712, 56, 30); // the bright end of a gold gradient
         private static readonly RectInt WhitePx = new RectInt(50, 125, 20, 10);
         private const int AtlasSize = 1024;
+        // The game's StarIcon (a texture of its own, 64 px, the star in its middle), in 1024ths of it as if an atlas.
+        private static readonly RectInt StarPx = new RectInt(176, 160, 672, 672);
 
         // ------------------------------------------------------------------ objects
 
         private static GameObject _root;
-        private static MeshFilter _back, _fill, _front, _top;
+        private static MeshFilter _back, _fill, _front, _stars, _top;
         private static Material _material;
         private static Texture2D _kit;
         private static UberText _timeText, _endText, _speedText;
@@ -63,8 +70,8 @@ namespace HsPuzzleBridge
         private static Camera _camera;
         private static bool _failed;
 
-        private enum Button { PrevTurn, PrevEvent, Pause, NextEvent, NextTurn, Speed, Size, Bug }
-        private static readonly Rect[] ButtonRects = new Rect[8]; // local: x right, y down from the bar's top-left
+        private enum Button { PrevTurn, PrevEvent, Pause, NextEvent, NextTurn, Speed, Size, Bug, PrevHighlight, NextHighlight }
+        private static readonly Rect[] ButtonRects = new Rect[10]; // local: x right, y down from the bar's top-left
         private static Rect _track; // the groove, local
         private static int _builtVersion = -1;
         private static Button? _hoverButton, _pressedButton;
@@ -72,12 +79,16 @@ namespace HsPuzzleBridge
         private static string _shownTooltip;
         private static float _lastBuiltSpeed = -1f;
         private static Button? _builtHover;
+        private static int _builtStar;
         private static bool _dragging;
         private static Vector2 _grab, _dragStart, _dragPos; // reference px from the screen's top-left: the mouse at the
                                                             // press, the bar's top-left then and while dragging
 
         private static Vector2 MouseRef() =>
             new Vector2(Input.mousePosition.x / _refPx, (Screen.height - Input.mousePosition.y) / _refPx);
+
+        /// <summary>The game has highlighted turns: the bar has the two buttons for them.</summary>
+        private static bool HasHighlights => ReplayTimeline.Highlights.Count > 0;
 
         private static bool Compact => Plugin.BarCompact.Value;
 
@@ -100,7 +111,7 @@ namespace HsPuzzleBridge
                 if (!Place()) return;
                 PanelInputBlock.Install();
                 Interact();
-                if (_builtVersion != ReplayTimeline.Version || _builtHover != _hoverButton || _builtCompact != Compact ||
+                if (_builtVersion != ReplayTimeline.Version || _builtHover != _hoverButton || _builtStar != _hover.Highlight || _builtCompact != Compact ||
                     !Mathf.Approximately(_lastBuiltSpeed, ReplayTimeline.Speed))
                     BuildStatic();
                 BuildDynamic();
@@ -158,7 +169,11 @@ namespace HsPuzzleBridge
             _back = Layer("Back", 0);
             _fill = Layer("Fill", 1);
             _front = Layer("Front", 2);
-            _top = Layer("Top", 3);
+            _stars = Layer("Stars", 3);
+            _top = Layer("Top", 4);
+            var star = ReplaysUi.Star();
+            if (star != null) _stars.GetComponent<MeshRenderer>().sharedMaterial = new Material(shader) { mainTexture = star, name = "ReplayBarStar" };
+            _starSource = star != null ? StarPx : PipPx;
 
             _clock = bar.m_currentTime.transform;
             _timeText = Text(bar.m_currentTime, "Time");
@@ -179,6 +194,7 @@ namespace HsPuzzleBridge
         }
 
         private static Transform _menuButton, _clock;
+        private static RectInt _starSource;
 
         private static MeshFilter Layer(string name, int order)
         {
@@ -320,22 +336,28 @@ namespace HsPuzzleBridge
 
         private static float _width;
         private static Vector2 _pos; // the bar's top-left, reference px from the screen's top-left
-        private static bool _builtCompact;
+        private static bool _builtCompact, _builtHighlights;
 
-        /// <summary>Grip, the five transport buttons, the bug, speed, the size button.</summary>
+        /// <summary>Grip, the five transport buttons, the highlights' two, the bug, speed, the size button.</summary>
         private static float CompactWidth =>
-            GripW + Pad + 5f * (ButtonW + ButtonGap) + 4f + BugW + ButtonGap + SpeedW + ButtonGap + ToggleW + Pad;
+            GripW + Pad + (HasHighlights ? 7f : 5f) * (ButtonW + ButtonGap) + 4f + BugW + ButtonGap + SpeedW + ButtonGap + ToggleW + Pad;
 
         private static void Layout(float width)
         {
-            if (Mathf.Approximately(width, _width) && _builtCompact == Compact) return;
+            if (Mathf.Approximately(width, _width) && _builtCompact == Compact && _builtHighlights == HasHighlights) return;
             _width = width;
+            _builtHighlights = HasHighlights;
             _builtCompact = Compact;
             float x = GripW + Pad, y = (BarH - ButtonH) / 2f;
             for (int i = 0; i < 5; i++)
             {
                 ButtonRects[i] = new Rect(x, y, ButtonW, ButtonH);
                 x += ButtonW + ButtonGap;
+            }
+            foreach (var b in new[] { Button.PrevHighlight, Button.NextHighlight })
+            {
+                ButtonRects[(int)b] = HasHighlights ? new Rect(x, y, ButtonW, ButtonH) : default;
+                if (HasHighlights) x += ButtonW + ButtonGap;
             }
             ButtonRects[(int)Button.Size] = new Rect(width - Pad - ToggleW, y, ToggleW, ButtonH);
             ButtonRects[(int)Button.Speed] = new Rect(width - Pad - ToggleW - ButtonGap - SpeedW, y, SpeedW, ButtonH);
@@ -356,7 +378,7 @@ namespace HsPuzzleBridge
 
         /// <summary>For the tour: a button's centre and a time's place on the track, bar-local.</summary>
         internal static Vector2 ButtonCentre(int button) => ButtonRects[button].center;
-        internal static int ButtonCount => ButtonRects.Length;
+        internal static int ButtonCount => HasHighlights ? ButtonRects.Length : (int)Button.PrevHighlight;
         internal static Vector2 TrackPoint(float ms) => new Vector2(XAt(ms), BarH / 2f);
         internal static bool Showing => _root != null && _root.activeSelf && ReplayTimeline.Ready;
 
@@ -394,6 +416,7 @@ namespace HsPuzzleBridge
             public float Ms, X;
             public int Event; // snapped event, or -1
             public Vector2? Gap; // the drop under the mouse (its event is where the reconnect landed)
+            public int Highlight; // the highlighted turn whose star is under the mouse (its event is the turn's first), or 0
         }
 
         private static Hover _hover;
@@ -414,8 +437,9 @@ namespace HsPuzzleBridge
             for (int i = 0; i < ButtonRects.Length; i++)
                 if (ButtonRects[i].Contains(mouse)) _hoverButton = (Button)i;
             var hit = new Rect(_track.x - 6f, BarH / 2f - TrackHitH / 2f, _track.width + 12f, TrackHitH);
-            bool overTrack = !Compact && (hit.Contains(mouse) || (_trackPressed && Input.GetMouseButton(0)));
-            _hover = overTrack ? HoverAt(mouse.x) : default;
+            int star = Compact ? 0 : ReplayTimeline.Highlights.Find(t => StarRect(t).Contains(mouse));
+            bool overTrack = !Compact && (star > 0 || hit.Contains(mouse) || (_trackPressed && Input.GetMouseButton(0)));
+            _hover = star > 0 ? HoverStar(star) : overTrack ? HoverAt(mouse.x) : default;
             var tourPoints = ReplayTimeline.Points;
             if (TourEvent >= 0 && tourPoints != null && TourEvent < tourPoints.Length)
             {
@@ -445,6 +469,20 @@ namespace HsPuzzleBridge
                 _trackPressed = false;
             }
             UpdateTooltip();
+        }
+
+        /// <summary>A highlighted turn's star: over the middle of the turn, above the groove.</summary>
+        private static Rect StarRect(int turn)
+        {
+            var span = ReplayTimeline.TurnSpan(turn);
+            return new Rect((XAt(span.x) + XAt(span.y) - StarW) / 2f, StarY - StarW / 2f, StarW, StarW);
+        }
+
+        private static Hover HoverStar(int turn)
+        {
+            int e = ReplayTimeline.TurnStart(turn);
+            float ms = ReplayTimeline.Points[e].Ms;
+            return new Hover { On = true, Ms = ms, X = XAt(ms), Event = e, Highlight = turn };
         }
 
         private static Hover HoverAt(float x)
@@ -526,6 +564,8 @@ namespace HsPuzzleBridge
                 case Button.Speed: ReplayTimeline.CycleSpeed(); break;
                 case Button.Size: Plugin.BarCompact.Value = !Plugin.BarCompact.Value; HideTooltip(); break;
                 case Button.Bug: HideTooltip(); BugReport.Start(); break;
+                case Button.PrevHighlight: ReplayTimeline.PreviousHighlight(); break;
+                case Button.NextHighlight: ReplayTimeline.NextHighlight(); break;
             }
         }
 
@@ -534,7 +574,7 @@ namespace HsPuzzleBridge
         private static readonly string[] ButtonTips = // catalog keys, by Button; the size button's tip depends on the state
         {
             "bar.tip.prevTurn", "bar.tip.prevEvent", "bar.tip.pausePlay", "bar.tip.nextEvent", "bar.tip.nextTurn", "bar.tip.speed",
-            null, "bar.tip.bug",
+            null, "bar.tip.bug", "bar.tip.prevHighlight", "bar.tip.nextHighlight",
         };
 
         private static void UpdateTooltip()
@@ -545,7 +585,7 @@ namespace HsPuzzleBridge
             {
                 var points = ReplayTimeline.Points;
                 head = Strings.F("bar.turnAt", ReplayTimeline.TurnAt(_hover.Ms), ReplayTimeline.Clock(_hover.Ms));
-                body = _hover.Event >= 0 ? ReplayTimeline.Describe(points[_hover.Event]) : "";
+                body = _hover.Highlight > 0 ? Strings.T("bar.highlight") : _hover.Event >= 0 ? ReplayTimeline.Describe(points[_hover.Event]) : "";
                 if (_hover.Gap.HasValue)
                 {
                     var g = _hover.Gap.Value;
@@ -657,8 +697,9 @@ namespace HsPuzzleBridge
         {
             _builtVersion = ReplayTimeline.Version;
             _builtHover = _hoverButton;
+            _builtStar = _hover.Highlight;
             _lastBuiltSpeed = ReplayTimeline.Speed;
-            var b = new Batch();
+            Batch b = new Batch(), s = new Batch();
             b.Slice3(0f, 0f, _width, BarH, PanelPx, 30f);
             // The grip: three short lines at the left end.
             for (int k = 0; k < 3; k++)
@@ -666,8 +707,11 @@ namespace HsPuzzleBridge
             for (int i = 0; i < ButtonRects.Length; i++)
             {
                 var r = ButtonRects[i];
+                if (r.width <= 0f) continue;
                 b.Slice3(r.x, r.y, r.width, r.height, PillPx, 28f);
                 Glyph(b, (Button)i, r, _hoverButton == (Button)i);
+                if ((Button)i == Button.PrevHighlight || (Button)i == Button.NextHighlight)
+                    Star(s, r.center.x + ((Button)i == Button.PrevHighlight ? 6f : -6f), r.center.y, StarW);
             }
             if (!Compact) b.Slice3(_track.x - 6f, _track.y - 2f, _track.width + 12f, _track.height + 4f, TrackPx, 8f);
             b.Apply(_back.sharedMesh);
@@ -676,6 +720,7 @@ namespace HsPuzzleBridge
             if (Compact)
             {
                 f.Apply(_front.sharedMesh);
+                s.Apply(_stars.sharedMesh);
                 return;
             }
             float cy = _track.center.y;
@@ -706,8 +751,19 @@ namespace HsPuzzleBridge
                 }
                 else f.Rect(x - 0.5f, cy - 3f, 1f, 6f, WhitePx, EventTick);
             }
+            foreach (int marked in ReplayTimeline.Highlights)
+            {
+                var span = ReplayTimeline.TurnSpan(marked);
+                f.Rect(XAt(span.x), _track.y - 3f, XAt(span.y) - XAt(span.x), 2f, WhitePx, Gold);
+                var at = StarRect(marked).center;
+                Star(s, at.x, at.y, marked == _hover.Highlight ? StarW * 1.25f : StarW);
+            }
             f.Apply(_front.sharedMesh);
+            s.Apply(_stars.sharedMesh);
         }
+
+        private static void Star(Batch s, float x, float y, float size) =>
+            s.Rect(x - size / 2f, y - size / 2f, size, size, _starSource, White);
 
         // The dynamic meshes' batches are kept (no per-frame lists) and only rebuilt when what they show moves.
         private static readonly Batch FillBatch = new Batch(), TopBatch = new Batch();
@@ -771,6 +827,8 @@ namespace HsPuzzleBridge
                     else shapes.Add(Tri(cx - w / 2f + 1f, false));
                     break;
                 case Button.NextEvent: shapes.Add(Tri(cx - w / 2f, false)); break;
+                case Button.PrevHighlight: shapes.Add(Tri(cx - 15f, true)); break; // its star beside it (BuildStatic)
+                case Button.NextHighlight: shapes.Add(Tri(cx + 15f - w, false)); break;
                 case Button.NextTurn: shapes.Add(Tri(cx - w - 1f, false)); shapes.Add(Tri(cx - 4f, false)); shapes.Add(Bar(cx + 6f, 3f)); break;
                 case Button.Size:
                     if (Compact)
@@ -803,7 +861,8 @@ namespace HsPuzzleBridge
             _endText.gameObject.SetActive(!Compact);
             if (!Compact)
             {
-                SetText(_timeText, ReplayTimeline.Clock(now), ButtonRects[4].xMax + 4f + TimeW / 2f, UberText.AlignmentOptions.Center);
+                var last = HasHighlights ? Button.NextHighlight : Button.NextTurn; // the time stands between it and the track
+                SetText(_timeText, ReplayTimeline.Clock(now), ButtonRects[(int)last].xMax + 4f + TimeW / 2f, UberText.AlignmentOptions.Center);
                 SetText(_endText, ReplayTimeline.Clock(ReplayTimeline.EndMs), _track.xMax + 14f + TimeW / 2f, UberText.AlignmentOptions.Center);
             }
             float speed = ReplayTimeline.Speed;

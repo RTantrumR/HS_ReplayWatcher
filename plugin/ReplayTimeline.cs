@@ -11,7 +11,7 @@ namespace HsPuzzleBridge
     /// combats, where the replay is, and the moves the bar makes.
     ///
     /// Data: the server's "points" pages ("points=&lt;start&gt;;total=&lt;n&gt;;end=&lt;ms&gt;;combats=&lt;s&gt;-&lt;e&gt;,...;
-    /// gaps=&lt;s&gt;-&lt;e&gt;,...;"
+    /// gaps=&lt;s&gt;-&lt;e&gt;,...;highlights=&lt;turn&gt;:&lt;ms&gt;,...;"
     /// then index|vt|turn|kind|verb|card|target|arg lines), fetched once per game and again if the point count
     /// changes. Card ids become names in the client's language through DefLoader.
     ///
@@ -48,6 +48,9 @@ namespace HsPuzzleBridge
         public static readonly List<Vector2> Combats = new List<Vector2>();
         /// <summary>Each drop: from the recorded client's last packet to where its reconnect landed.</summary>
         public static readonly List<Vector2> Gaps = new List<Vector2>();
+        /// <summary>The turns the player highlighted while playing (<see cref="HighlightNote"/>), in turn order; the server
+        /// names only turns that have events.</summary>
+        public static readonly List<int> Highlights = new List<int>();
         /// <summary>Bumped whenever the points, length or combats change (the bar rebuilds its marks).</summary>
         public static int Version { get; private set; }
 
@@ -188,6 +191,33 @@ namespace HsPuzzleBridge
 
         private const float TurnRestartMs = 1500f; // this far into a turn, "previous turn" restarts it
 
+        /// <summary>To the first event of the next highlighted turn (none left: stay).</summary>
+        public static void NextHighlight()
+        {
+            if (Points == null) return;
+            int turn = Highlights.Find(t => TurnSpan(t).x > NowMs + 1f);
+            if (turn > 0) SeekPoint(TurnStart(turn));
+        }
+
+        /// <summary>To the first event of this highlighted turn, or of the one before when this one has only just begun.</summary>
+        public static void PreviousHighlight()
+        {
+            if (Points == null) return;
+            int turn = Highlights.FindLast(t => TurnSpan(t).x < NowMs - TurnRestartMs);
+            if (turn > 0) SeekPoint(TurnStart(turn));
+        }
+
+        /// <summary>A turn's first event, -1 if it has none. A fight belongs to the turn before it, but the server numbers its
+        /// blocks (cb) with the next one, whose TURN it had sent by then: they start no turn.</summary>
+        public static int TurnStart(int turn) => Array.FindIndex(Points, p => p != null && p.Turn == turn && p.Kind != "cb");
+
+        /// <summary>A turn on the timeline, with its fight: from its first event to the next turn's.</summary>
+        public static Vector2 TurnSpan(int turn)
+        {
+            int first = TurnStart(turn), next = Array.FindIndex(Points, p => p != null && p.Turn > turn && p.Kind != "cb");
+            return new Vector2(first >= 0 ? Points[first].Ms : 0f, next >= 0 ? Points[next].Ms : EndMs);
+        }
+
         private static int FirstOfTurn(int turn)
         {
             for (int i = 0; i < Points.Length; i++)
@@ -254,6 +284,12 @@ namespace HsPuzzleBridge
                                                     float.Parse(se[1], CultureInfo.InvariantCulture)));
                     }
                 }
+                if (head.TryGetValue("highlights", out string highlights))
+                {
+                    Highlights.Clear();
+                    foreach (string mark in highlights.Split(new[] { ',' }, StringSplitOptions.RemoveEmptyEntries))
+                        Highlights.Add(int.Parse(mark.Split(':')[0], CultureInfo.InvariantCulture));
+                }
                 int next = start;
                 foreach (string line in rest.Split('\n'))
                 {
@@ -298,6 +334,7 @@ namespace HsPuzzleBridge
             EndMs = 0f;
             Combats.Clear();
             Gaps.Clear();
+            Highlights.Clear();
             Version++;
         }
 

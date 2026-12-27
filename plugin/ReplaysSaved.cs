@@ -318,7 +318,7 @@ namespace HsPuzzleBridge
         private static bool _starTried;
         private static object _starHandle; // the asset handle, kept: a dropped one frees its asset
 
-        private static Texture2D Star()
+        internal static Texture2D Star()
         {
             if (_star != null || _starTried) return _star;
             _starTried = true;
