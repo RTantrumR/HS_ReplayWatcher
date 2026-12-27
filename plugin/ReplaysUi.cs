@@ -84,6 +84,7 @@ namespace HsPuzzleBridge
 
         private static void OpenPage()
         {
+            WelcomePageOpens();
             ReplayLibrary.Open();
             _pageWanted = true;
             if (_page == null) CreatePage();

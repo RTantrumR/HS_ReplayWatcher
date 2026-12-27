@@ -153,7 +153,7 @@ namespace HsPuzzleBridge
                 Arguments = $"{Quote(Path.Combine(dir, "tools", "replay_server.py"))} " +
                             $"{RecentFolders("--recordings ")} " +
                             (ReplayLibrary.HasSavedDir ? $"--saved {Quote(ReplayLibrary.SavedDir)} " : "") +
-                            $"--logs {Quote(ReplayLibrary.ImportedDir)} " +
+                            $"--logs {Quote(ReplayLibrary.ImportedDir)} " + Welcome.ServerArgument +
                             $"--port {Plugin.LocalServerPort.Value} --control-port {Plugin.ControlPort.Value} " +
                             $"--parent-pid {Process.GetCurrentProcess().Id}",
                 WorkingDirectory = dir,

@@ -37,6 +37,7 @@ def main() -> None:
                                        "games there can be loaded too")
     ap.add_argument("--saved", help="the saved games' folder: games there can be loaded too")
     ap.add_argument("--logs", help="the folder of games converted from Power.log: games there can be loaded too")
+    ap.add_argument("--example", help="the folder of the welcome guide's example game (hsserver.example): it can be loaded too")
     ap.add_argument("--host", default="127.0.0.1")
     ap.add_argument("--port", type=int, default=3724)
     ap.add_argument("--speed", type=float, default=1.0, help="starting timing multiplier (2 = twice as fast, 0 = paused)")
@@ -54,7 +55,8 @@ def main() -> None:
     else:
         library = Library(Path(args.recordings).resolve(), Path(args.saved).resolve() if args.saved else None,
                           Path(args.logs).resolve() if args.logs else None,
-                          Path(args.fallback).resolve() if args.fallback else None)
+                          Path(args.fallback).resolve() if args.fallback else None,
+                          Path(args.example).resolve() if args.example else None)
     if args.parent_pid:
         threading.Thread(target=exit_with_parent, args=(args.parent_pid,), daemon=True).start()
     try:

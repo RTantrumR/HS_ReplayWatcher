@@ -8,6 +8,7 @@
   "page.title.recent": "Replays",
   "page.title.saved": "Saved replays",
   "page.title.imported": "Imported replays",
+  "page.empty.recent": "No recorded games yet",
   "page.empty.saved": "No saved replays yet",
   "page.empty.saved.title": "Saving replays",
   "page.empty.saved.body": "The star by a game's portrait saves it here.",
@@ -153,6 +154,11 @@
   "highlight.off": "Turn {0} is no longer highlighted",
   "highlight.notRecorded": "This game isn't being recorded, so the turn can't be highlighted",
   "highlight.cantSave": "Replays: couldn't save a highlighted replay, it will be tried again",
+
+  "welcome.example.own": "Example: your latest game",
+  "welcome.example.madeUp": "Example",
+  "welcome.example.looking": "Looking for your latest game…",
+  "welcome.example.star": "This one is only an example. The star keeps the games you record.",
 
   "library.cantStart": "Replays: can't start a game right now",
   "library.dropped": "Replays: your replay is loaded, but you're in a game or looking for one. Watch it again later.",

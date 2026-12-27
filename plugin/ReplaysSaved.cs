@@ -421,7 +421,7 @@ namespace HsPuzzleBridge
 
         private static void OnHeart(string id)
         {
-            if (FolderPicker.Open) return;
+            if (FolderPicker.Open || Welcome.TakesStar(id)) return;
             if (ReplayLibrary.Current == ReplayLibrary.Saved || ReplayLibrary.SavedIds.Contains(id)) Unsave(id);
             else Save(id);
         }

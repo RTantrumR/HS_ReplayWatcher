@@ -21,6 +21,7 @@ namespace HsPuzzleBridge
         private static void UpdateRowButtons(RowParts p)
         {
             if (p.Root == null) return;
+            if (Welcome.IsExample(p.Set.View, p.Id)) { UpdateExampleRow(p); return; }
             var l = Layout.Current;
             if (p.Share == null)
             {
@@ -37,20 +38,22 @@ namespace HsPuzzleBridge
             PlaceHighlights(p, l);
             if (p.Set.View == ReplayLibrary.Imported)
             {
-                if (p.Trash == null)
-                {
-                    if (_trashMesh == null)
-                    {
-                        _trashMesh = Glyph.Build("TrashButton", Glyph.Trash(Vector2.zero, 1f), Glyph.TrashSlits(Vector2.zero, 1f),
-                                                 palette: Glyph.GreyPalette);
-                        _trashHover = Glyph.Build("TrashButton", Glyph.Trash(Vector2.zero, 1f), Glyph.TrashSlits(Vector2.zero, 1f),
-                                                  palette: Glyph.RedPalette);
-                    }
-                    string id = p.Id;
-                    p.Trash = RowGlyph(p, "TrashButton", _trashMesh, _trashHover, () => RemoveImported(id));
-                }
+                string id = p.Id;
+                if (p.Trash == null) p.Trash = NewTrash(p, () => RemoveImported(id));
                 PlaceRowGlyph(p, p.Trash, l.StarX, l.StarZ, l.TrashScale); // where the other rows' star is
             }
+        }
+
+        private static Transform NewTrash(RowParts p, Action onClick)
+        {
+            if (_trashMesh == null)
+            {
+                _trashMesh = Glyph.Build("TrashButton", Glyph.Trash(Vector2.zero, 1f), Glyph.TrashSlits(Vector2.zero, 1f),
+                                         palette: Glyph.GreyPalette);
+                _trashHover = Glyph.Build("TrashButton", Glyph.Trash(Vector2.zero, 1f), Glyph.TrashSlits(Vector2.zero, 1f),
+                                          palette: Glyph.RedPalette);
+            }
+            return RowGlyph(p, "TrashButton", _trashMesh, _trashHover, onClick);
         }
 
         /// <summary>A glyph button: its idle mesh, swapped for its hover mesh (its own colour) while the mouse is on it.</summary>

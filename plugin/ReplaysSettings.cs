@@ -266,6 +266,7 @@ namespace HsPuzzleBridge
         /// until the view's rows change (a game saved, imported, removed, recorded or trimmed).</summary>
         private static string ViewSize(ReplayLibrary.View view)
         {
+            if (Welcome.Caption(view) is string caption) return caption;
             if (_sizes.TryGetValue(view, out var known) && known.Key == view.Version) return known.Value;
             int games = 0;
             long bytes = 0;

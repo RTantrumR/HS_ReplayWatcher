@@ -30,6 +30,7 @@ namespace HsPuzzleBridge
             Instance = this;
             Log = Logger;
             TakeOverOldConfig();
+            Welcome.Bind(Config);
             RecorderEnabled = Config.Bind("Recorder", "Enabled", true,
                 "Write every game-server packet (both directions) of the Battlegrounds games to a JSONL file per game.");
             RecordingsDir = Config.Bind("Recorder", "Directory", "",
@@ -180,6 +181,7 @@ namespace HsPuzzleBridge
                 ReplayShare.Update();
                 ReplaysUi.UpdateImport();
                 ReplaysUi.PollTour();
+                ReplaysUi.UpdateWelcome();
                 SpectatorJoin.Update();
                 CombatDoneNote.Update();
                 HighlightNote.Update();
@@ -205,6 +207,7 @@ namespace HsPuzzleBridge
             Probe("share", ReplayShare.Update);
             Probe("import", ReplaysUi.UpdateImport);
             Probe("tour", ReplaysUi.PollTour);
+            Probe("welcome", ReplaysUi.UpdateWelcome);
             Probe("spectator", SpectatorJoin.Update);
             Probe("combatnote", CombatDoneNote.Update);
             Probe("highlight", HighlightNote.Update);

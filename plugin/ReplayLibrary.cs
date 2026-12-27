@@ -543,7 +543,7 @@ namespace HsPuzzleBridge
             try
             {
                 text = path != null && File.Exists(path) ? File.ReadAllText(path) : "";
-                if (view == Recent) text = WithFallbackRows(text);
+                if (view == Recent) text = Welcome.WithExample(WithFallbackRows(text));
             }
             catch (Exception e)
             {
